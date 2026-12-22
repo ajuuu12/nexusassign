@@ -114,6 +114,32 @@ test('teachers enroll students only in their own active classes', async () => {
   await call('admin','DELETE',`/admin/users/${made.id}`); // synthetic account only
 });
 
+test('teacher creates a class and sees only their own student directory', async () => {
+  const setup = await call('t', 'GET', '/teacher/class-setup');
+  assert.ok(setup.year.id);
+  const body = { name: 'QA new class', level: 2, yearId: 'untrusted', teacherIds: ['other'] };
+  assert.equal((await call('s','POST','/teacher/classes',body)).status,403);
+  assert.equal((await call('t','POST','/teacher/classes',{...body,level:1.5})).status,400);
+  const made = await call('t','POST','/teacher/classes',body);
+  assert.equal(made.status,200); assert.equal(made.yearId,setup.year.id);
+  const me = await call('t','GET','/me');
+  assert.deepEqual(made.teacherIds,[me.user?.id ?? me.id]);
+  assert.equal((await call('t2','GET',`/teacher/classes/${made.id}`)).status,404);
+  assert.equal((await call('t2','POST','/teacher/classes',{...body,name:'qa NEW CLASS'})).status,409);
+  const newStudent = await call('t','POST',`/teacher/classes/${made.id}/students`,{name:'Directory QA',email:'directory@example.test',rollNo:'DIR-001'});
+  assert.equal(newStudent.status,200);
+  const directory = (await call('t','GET','/teacher/students')).list;
+  const group = directory.find(c=>c.id===made.id);
+  assert.equal(group.students[0].email,'directory@example.test');
+  assert.equal(group.students[0].classId,made.id);
+  assert.equal(group.students[0].password,undefined);
+  assert.equal(group.students[0].authId,undefined);
+  assert.ok(!(await call('t2','GET','/teacher/students')).list.some(c=>c.id===made.id));
+  assert.equal((await call('s','GET','/teacher/students')).status,403);
+  await call('admin','DELETE',`/admin/users/${newStudent.id}`);
+  await call('admin','DELETE',`/admin/classes/${made.id}`);
+});
+
 test('demo analysis flags the copied essay and the shared handwriting, and nothing else', async () => {
   const pairs = (await call('t', 'GET', '/teacher/pairs')).list;
   const seen = pairs.map((p) => [[p.a.name, p.b.name].sort().join('+'), p.reasons.join()]).sort();

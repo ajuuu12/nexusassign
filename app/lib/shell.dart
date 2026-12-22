@@ -9,7 +9,7 @@ import 'widgets.dart';
 
 const _nav = {
   'admin': [('Overview', '/admin', Icons.home_outlined), ('Students', '/admin/students', Icons.school_outlined), ('Teachers', '/admin/teachers', Icons.person_outline), ('Classes', '/admin/classes', Icons.groups_outlined), ('Subjects', '/admin/subjects', Icons.menu_book_outlined), ('Academic years', '/admin/years', Icons.event_outlined)],
-  'teacher': [('Overview', '/teacher', Icons.home_outlined), ('Classes', '/teacher/classes', Icons.groups_outlined), ('Assignments', '/teacher/assignments', Icons.assignment_outlined), ('Extension requests', '/teacher/extensions', Icons.more_time), ('Similarity', '/teacher/similarity', Icons.compare_outlined)],
+  'teacher': [('Overview', '/teacher', Icons.home_outlined), ('Classes', '/teacher/classes', Icons.groups_outlined), ('Students', '/teacher/students', Icons.school_outlined), ('Assignments', '/teacher/assignments', Icons.assignment_outlined), ('Extension requests', '/teacher/extensions', Icons.more_time), ('Similarity', '/teacher/similarity', Icons.compare_outlined)],
   'student': [('Assignments', '/student', Icons.assignment_outlined), ('Marks', '/student/marks', Icons.grading_outlined)],
 };
 

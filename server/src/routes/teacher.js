@@ -46,6 +46,7 @@ r.get('/overview', h(async (req) => {
   const now = new Date().toISOString();
   return {
     classes: classes.length,
+    students: (await Promise.all(classes.map(c => db.list('users', { role: 'student', classId: c.id })))).flat().filter(s => s.active).length,
     toGrade: assignments.reduce((n, a) => n + a.submitted - a.graded, 0),
     requests: assignments.reduce((n, a) => n + a.requests, 0),
     flags: assignments.reduce((n, a) => n + a.flags, 0),
@@ -55,6 +56,29 @@ r.get('/overview', h(async (req) => {
 }));
 
 // ---- Classes and subjects
+// A teacher may create a new class in the institution's active year only.
+// They cannot claim an existing class or grant access to another teacher.
+r.get('/class-setup', h(async () => {
+  const year = (await db.list('years', { active: true }))[0];
+  return { year: year ? { id: year.id, name: year.name } : null };
+}));
+r.post('/classes', h(async req => {
+  const year = (await db.list('years', { active: true }))[0];
+  if (!year) throw fail(409, 'Ask your administrator to set up an active academic year first.');
+  const name = str(req.body?.name, 'Class name', { max: 60 });
+  const level = num(req.body?.level, 'Year of study', 1, 3);
+  if (!Number.isInteger(level)) throw fail(400, 'Choose First, Second or Third Year.');
+  if ((await db.list('classes', { yearId: year.id })).some(c => c.name.toLowerCase() === name.toLowerCase())) throw fail(409, 'This academic year already has a class with that name. Ask your administrator for access to an existing class.');
+  return db.insert('classes', { name, level, yearId: year.id, teacherIds: [req.user.id] });
+}));
+r.get('/students', h(async req => {
+  const classes = await myClasses(req.user);
+  const grouped = await Promise.all(classes.map(async c => ({
+    id: c.id, name: c.name, level: c.level, yearName: c.yearName,
+    students: (await db.list('users', { role: 'student', classId: c.id })).filter(s => s.active).sort(by('rollNo')).map(s => ({ id: s.id, name: s.name, email: s.email, rollNo: s.rollNo, classId: c.id })),
+  })));
+  return grouped;
+}));
 r.get('/classes', h(async (req) => {
   const [classes, students, subjects] = await Promise.all([myClasses(req.user), db.list('users', { role: 'student' }), db.list('subjects', { teacherId: req.user.id })]);
   return classes.map((c) => ({ ...c, students: students.filter((s) => s.classId === c.id && s.active).length, subjects: subjects.filter((s) => s.classId === c.id).sort(by('name')) }));

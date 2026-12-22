@@ -48,6 +48,7 @@ final _router = GoRouter(
         _page('/admin/years', (_) => const YearsPage()),
         _page('/teacher', (_) => const TeacherOverview()),
         _page('/teacher/classes', (_) => const TeacherClasses()),
+        _page('/teacher/students', (_) => const TeacherStudents()),
         _page('/teacher/classes/:id', (s) => TeacherClass(s.pathParameters['id']!)),
         _page('/teacher/assignments', (_) => const TeacherAssignments()),
         _page('/teacher/assignments/new', (s) => AssignmentForm(subjectId: s.uri.queryParameters['subject'])),
