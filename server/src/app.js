@@ -22,6 +22,13 @@ export function createApp() {
 
   app.use(express.json({ limit: '1mb' }));
 
+  // Authenticated results and short-lived file links must not be cached by a proxy.
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    next();
+  });
+
   // API routes (all prefixed with /api)
   app.get('/api/export', exportHandler);
   app.use('/api/admin', requireUser, requireRole('admin'), admin);

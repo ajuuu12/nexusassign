@@ -1,4 +1,5 @@
 // Compares every pair of submissions of an assignment and stores the pairs worth a teacher's look.
+import crypto from 'node:crypto';
 import { db } from '../store/index.js';
 import { featuresFor } from './extract.js';
 import { prepare, ignoreSet, compareText } from './textsimilarity.js';
@@ -18,17 +19,29 @@ export async function ignoredText(assignment) {
   return ignoreSet([assignment.title, assignment.instructions || '', ...refs]);
 }
 
+// A scan is current only for the exact submission versions and reference material.
+export function snapshot(assignment, submissions) {
+  const refs = (assignment.files || []).map(f => f.id).sort();
+  const versions = submissions.map(s => [s.studentId, s.version]).sort((a,b) => a[0].localeCompare(b[0]));
+  return crypto.createHash('sha256').update(JSON.stringify([assignment.title, assignment.instructions || '', refs, versions])).digest('hex');
+}
+export function pairIsCurrent(p, submissions) {
+  const a = submissions.find(s => s.assignmentId === p.assignmentId && s.studentId === p.studentA);
+  const b = submissions.find(s => s.assignmentId === p.assignmentId && s.studentId === p.studentB);
+  return !!a && !!b && p.versions === `${a.version}.${b.version}`;
+}
 export async function submissionFeatures(sub) {
   const f = [];
   for (const x of sub.files) f.push(await featuresFor(x));
   const hand = mergeHandwriting(f.map((x) => x.handwriting));
-  return { text: f.map((x) => x.text).filter((t) => t.trim()).join('\n\n'), hand, hashes: f.flatMap((x) => x.hashes), errors: f.filter((x) => x.error).length };
+  return { text: f.map((x) => x.text).filter((t) => t.trim()).join('\n\n'), hand, hashes: f.flatMap((x) => x.hashes), errors: f.filter((x) => x.error || (!x.text?.trim() && !x.handwriting && !x.hashes?.length)).length };
 }
 
 async function analyze(assignmentId) {
   const a = await db.get('assignments', assignmentId);
   if (!a) return;
   const subs = await db.list('submissions', { assignmentId });
+  const scanned = snapshot(a, subs);
   const ignore = await ignoredText(a);
   const items = [];
   for (const s of subs) {
@@ -36,6 +49,10 @@ async function analyze(assignmentId) {
     const files = await Promise.all(s.files.map((f) => db.get('files', f.id)));
     items.push({ s, feat, text: prepare(feat.text, ignore), shas: new Set(files.filter(Boolean).map((f) => f.sha)) });
   }
+  // If students changed work during extraction, the queued follow-up should
+  // compare the newer snapshot rather than publish obsolete results.
+  const current = await db.get('assignments', a.id);
+  if (!current || snapshot(current, await db.list('submissions', { assignmentId })) !== scanned) return;
   const old = new Map((await db.list('pairs', { assignmentId })).map((p) => [p.id, p]));
   let fresh = 0;
   for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
@@ -68,7 +85,7 @@ async function analyze(assignmentId) {
   }
   for (const id of old.keys()) await db.remove('pairs', id);
   const unread = items.filter((x) => !x.feat.text.trim() && !x.feat.hand && !x.feat.hashes.length).length;
-  await db.update('assignments', a.id, { analysis: { at: new Date().toISOString(), compared: items.length, unreadable: unread } });
+  await db.update('assignments', a.id, { analysis: { at: new Date().toISOString(), compared: items.length, unreadable: unread, unreadableFiles: items.reduce((n,x) => n + x.feat.errors, 0), snapshot: scanned } });
   if (fresh) await notify([a.teacherId], { kind: 'similarity', title: 'Similar submissions found', body: `${fresh} new ${fresh === 1 ? 'pair' : 'pairs'} to review in "${a.title}".`, link: `/teacher/assignments/${a.id}?tab=similarity` });
 }
 const round = (v) => Math.round(v * 1000) / 1000;

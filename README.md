@@ -68,8 +68,23 @@ For a fresh install with no administrator profile, insert one using the verified
 Verify `/api/health` and `/api/config` return JSON HTTP 200, then open the
 homepage or `/login`. A Vercel platform 404 indicates a missing route or incorrect deployment root. If `/api/health` returns JSON 503, its fixed diagnostic code identifies missing configuration, invalid key, database or schema issues without exposing secrets. The app never falls back to ephemeral local storage or temporary signing keys on Vercel.
 
-The serverless platform is not an always-on worker; periodic reminders and
-large file analysis jobs require a persistent worker or scheduled setup.
+Teachers can create classes in the active academic year, enroll students and
+manage their class-wise Students directory. If no academic year is active, an
+administrator must activate one first. Teachers only see classes assigned to
+them, and cannot change account roles or delete student accounts.
+
+The teacher's Similarity tab shows identified students, their uploaded files,
+copied-wording highlights, match scores, and a review decision. New submissions
+schedule an automatic comparison using Vercel's background function lifecycle.
+A check can still exceed the function's time limit; the screen indicates pending
+or unreadable work and offers Check again. Typed PDFs, DOCX and supported text
+are compared by wording; images and scanned PDFs use visual features (first four
+pages of scans, no OCR). Other file formats can still be checked for exact
+duplicates. These findings are signals for human review, not proof of copying.
+
+The hosted upload limit is 4 MB in total per request; individual files use
+authorized short-lived storage download links. Periodic reminders and large
+analysis workloads still require a persistent worker or scheduled setup.
 
 ## Switch to Firebase
 

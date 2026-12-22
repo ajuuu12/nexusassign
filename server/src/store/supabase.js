@@ -36,11 +36,15 @@ export class SupabaseStore {
   }
 
   async list(c, where = {}) {
-    let q = this.sb.from(c).select('*');
-    for (const [k, v] of Object.entries(where)) q = v === null ? q.is(column(k), null) : q.eq(column(k), v);
-    const { data, error } = await q;
-    if (error) throw error;
-    return (data || []).map(fromDbRow);
+    const pageSize = 1000, rows = [];
+    for (let start = 0; ; start += pageSize) {
+      let q = this.sb.from(c).select('*');
+      for (const [k, v] of Object.entries(where)) q = v === null ? q.is(column(k), null) : q.eq(column(k), v);
+      const { data, error } = await q.order('id', { ascending: true }).range(start, start + pageSize - 1);
+      if (error) throw error;
+      rows.push(...(data || []).map(fromDbRow));
+      if (!data || data.length < pageSize) return rows;
+    }
   }
 
   async get(c, id) {

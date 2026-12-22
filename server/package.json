@@ -15,6 +15,7 @@
   "dependencies": {
     "@napi-rs/canvas": "^0.1.96",
     "@supabase/supabase-js": "^2.121.0",
+    "@vercel/functions": "4.0.7",
     "archiver": "^7.0.1",
     "cors": "^2.8.6",
     "express": "^4.22.3",

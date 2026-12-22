@@ -4,11 +4,11 @@ import crypto from 'node:crypto';
 import { db } from '../store/index.js';
 import { h, fail, str, num, date, csv, email, password } from '../http.js';
 import { by, byId, teaches, teacherClass, teacherAssignment, deleteAssignment } from './access.js';
-import { receive, saveFiles, deleteFiles, TYPES } from '../services/files.js';
+import { receive, saveFiles, cleanupFiles, TYPES } from '../services/files.js';
 import { lateness, finalMarks, dueFor } from '../services/lateness.js';
 import { notify } from '../services/notify.js';
 import { pendingStudents } from '../services/reminders.js';
-import { queueAnalysis, submissionFeatures, ignoredText } from '../services/similarity.js';
+import { queueAnalysis, submissionFeatures, ignoredText, snapshot, pairIsCurrent } from '../services/similarity.js';
 import { prepare, matchedRanges } from '../services/textsimilarity.js';
 import { makeToken, readToken } from '../auth.js';
 
@@ -28,7 +28,7 @@ async function summarise(a, ctx) {
   return {
     ...a, className: cls?.name || '', level: cls?.level, subjectName: sub?.name || '', subjectCode: sub?.code || '',
     total: roster.length, submitted: subs.length, graded: subs.filter((s) => s.marks != null).length,
-    flags: ctx.pairs.filter((p) => p.assignmentId === a.id && p.status === 'open').length,
+    flags: ctx.pairs.filter((p) => p.assignmentId === a.id && p.status === 'open' && pairIsCurrent(p, subs)).length,
     requests: ctx.extensions.filter((e) => e.assignmentId === a.id && e.status === 'pending').length,
   };
 }
@@ -170,8 +170,20 @@ r.post('/assignments', receive, h(async (req) => {
   const a = cleanAssignment(req.body);
   if (Date.parse(a.dueAt) < Date.now()) throw fail(400, 'The deadline must be in the future.');
   const doc = await db.insert('assignments', { ...a, subjectId: sub.id, classId: sub.classId, teacherId: req.user.id, files: [], createdAt: new Date().toISOString(), analysis: null });
-  const files = await saveFiles(req.files, { kind: 'reference', assignmentId: doc.id, ownerId: req.user.id });
-  if (files.length) await db.update('assignments', doc.id, { files });
+  let files = [];
+  try {
+    files = await saveFiles(req.files, { kind: 'reference', assignmentId: doc.id, ownerId: req.user.id });
+    if (files.length) await db.update('assignments', doc.id, { files });
+  } catch (err) {
+    const persisted = await db.get('assignments', doc.id).catch(() => undefined);
+    if (persisted === undefined) throw err;
+    const referenced = new Set((persisted?.files || []).map(f => f.id));
+    if (!files.length || !files.every(f => referenced.has(f.id))) {
+      await cleanupFiles(files.filter(f => !referenced.has(f.id)));
+      if (!referenced.size) await db.remove('assignments', doc.id);
+      throw err;
+    }
+  }
   const students = await db.list('users', { role: 'student', classId: sub.classId });
   await notify(students.map((s) => s.id), { kind: 'assignment', title: `New assignment: ${a.title}`, body: `${sub.name}. ${a.maxMarks} marks.`, link: `/student/assignments/${doc.id}` });
   return { id: doc.id };
@@ -183,8 +195,17 @@ r.put('/assignments/:id', receive, h(async (req) => {
   if (a.maxMarks < top) throw fail(409, `A student already has ${top} marks, so the maximum cannot be lower than that.`);
   const keep = new Set(Array.isArray(req.body.keepFiles) ? req.body.keepFiles : []);
   const files = await saveFiles(req.files, { kind: 'reference', assignmentId: old.id, ownerId: req.user.id });
-  await deleteFiles((old.files || []).filter((f) => !keep.has(f.id)));
-  await db.update('assignments', old.id, { ...a, files: [...(old.files || []).filter((f) => keep.has(f.id)), ...files] });
+  try {
+    await db.update('assignments', old.id, { ...a, files: [...(old.files || []).filter((f) => keep.has(f.id)), ...files] });
+  } catch (err) {
+    const persisted = await db.get('assignments', old.id).catch(() => undefined);
+    if (persisted !== undefined) {
+      const referenced = new Set((persisted?.files || []).map(f => f.id));
+      await cleanupFiles(files.filter(f => !referenced.has(f.id)));
+    }
+    throw err;
+  }
+  await cleanupFiles((old.files || []).filter((f) => !keep.has(f.id)));
   if (a.dueAt !== old.dueAt) {
     const students = await db.list('users', { role: 'student', classId: old.classId });
     await notify(students.map((s) => s.id), { kind: 'assignment', title: `Deadline changed: ${a.title}`, body: 'Open the assignment to see the new deadline.', link: `/student/assignments/${old.id}` });
@@ -203,7 +224,7 @@ async function roster(a) {
       studentId: s.id, name: s.name, rollNo: s.rollNo, email: s.email, ...late,
       state: sub ? (sub.marks != null ? 'graded' : 'submitted') : late.timing === 'on_time' ? 'pending' : 'missing',
       submission: sub && { id: sub.id, files: sub.files, comment: sub.comment, submittedAt: sub.submittedAt, version: sub.version, marks: sub.marks, feedback: sub.feedback, waived: !!sub.waived, final: finalMarks(sub.marks, late.penaltyPct, sub.waived) },
-      flags: pairs.filter((p) => p.status !== 'cleared' && (p.studentA === s.id || p.studentB === s.id)).length,
+      flags: pairs.filter((p) => p.status !== 'cleared' && (p.studentA === s.id || p.studentB === s.id) && pairIsCurrent(p, subs)).length,
     };
   });
 }
@@ -277,26 +298,39 @@ async function describe(pairs) {
 }
 r.get('/pairs', h(async (req) => {
   const mine = byId(await db.list('assignments', { teacherId: req.user.id }));
-  return (await describe((await db.list('pairs')).filter((p) => mine.has(p.assignmentId)))).map((p) => ({ ...p, title: mine.get(p.assignmentId).title }));
+  const subs = await db.list('submissions');
+  return (await describe((await db.list('pairs')).filter((p) => mine.has(p.assignmentId) && pairIsCurrent(p, subs)))).map((p) => ({ ...p, title: mine.get(p.assignmentId).title }));
 }));
 r.get('/assignments/:id/pairs', h(async (req) => {
   const a = await teacherAssignment(req.user, req.params.id);
-  return { analysis: a.analysis, pairs: await describe(await db.list('pairs', { assignmentId: a.id })) };
+  return pairResults(a);
 }));
 r.post('/assignments/:id/analyze', h(async (req) => {
   const a = await teacherAssignment(req.user, req.params.id);
   await queueAnalysis(a.id);
-  return { analysis: (await db.get('assignments', a.id)).analysis, pairs: await describe(await db.list('pairs', { assignmentId: a.id })) };
+  return pairResults(await db.get('assignments', a.id));
 }));
-const myPair = async (user, id) => { const p = await db.get('pairs', id); if (!p) throw fail(404, 'This pair is no longer flagged.'); return [p, await teacherAssignment(user, p.assignmentId)]; };
+async function pairResults(a) {
+  const [subs, pairs] = await Promise.all([db.list('submissions', { assignmentId: a.id }), db.list('pairs', { assignmentId: a.id })]);
+  return { analysis: a.analysis, pending: subs.length > 0 && a.analysis?.snapshot !== snapshot(a, subs), submissions: subs.length, pairs: await describe(pairs.filter(p => pairIsCurrent(p, subs))) };
+}
+const myPair = async (user, id) => {
+  const p = await db.get('pairs', id);
+  if (!p) throw fail(404, 'This pair is no longer flagged.');
+  const a = await teacherAssignment(user, p.assignmentId);
+  if (!pairIsCurrent(p, await db.list('submissions', { assignmentId: a.id }))) throw fail(409, 'Student work has changed since this check. Run the similarity check again.');
+  return [p, a];
+};
 r.get('/pairs/:id', h(async (req) => {
   const [p, a] = await myPair(req.user, req.params.id);
   const [pair] = await describe([p]), ignore = await ignoredText(a), exts = await db.list('extensions', { assignmentId: a.id });
   const side = async (studentId) => {
     const s = await db.get('submissions', `${a.id}_${studentId}`);
+    if (!s) throw fail(409, 'Student work has changed. Run the similarity check again.');
     return { s, text: prepare((await submissionFeatures(s)).text, ignore) };
   };
   const [x, y] = [await side(p.studentA), await side(p.studentB)];
+  if (!pairIsCurrent(p, [x.s, y.s])) throw fail(409, 'Student work has changed. Run the similarity check again.');
   const out = (m, o) => ({ files: m.s.files, submittedAt: m.s.submittedAt, timing: lateness(a, exts.filter((e) => e.studentId === m.s.studentId), m.s.submittedAt).timing, text: m.text.text.slice(0, 60000), ranges: matchedRanges(m.text, o.text).filter((q) => q[1] <= 60000) });
   return { ...pair, title: a.title, sideA: out(x, y), sideB: out(y, x) };
 }));
