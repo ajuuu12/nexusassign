@@ -1,0 +1,178 @@
+// End-to-end API tests against a throw-away data folder.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-'));
+process.env.DATA_DIR ??= dir;
+process.env.DEMO_DATA = 'true';
+let base, server, mod = {};
+const tokens = {};
+
+async function call(who, method, url, body, files) {
+  const headers = tokens[who] ? { authorization: `Bearer ${tokens[who]}` } : {};
+  let payload;
+  if (files) { payload = new FormData(); payload.set('data', JSON.stringify(body || {})); for (const [n, c] of files) payload.append('files', new Blob([c]), n); }
+  else if (body) { payload = JSON.stringify(body); headers['content-type'] = 'application/json'; }
+  const r = await fetch(base + url, { method, headers, body: payload });
+  const j = await r.json();
+  return { status: r.status, ...(Array.isArray(j) ? { list: j } : j) };
+}
+const login = async (who, email, password = 'demo1234') => { const r = await call(null, 'POST', '/auth/login', { email, password }); tokens[who] = r.token; return r; };
+const ago = (ms) => new Date(Date.now() - ms).toISOString(), ahead = (ms) => ago(-ms);
+const H = 3600000;
+
+before(async () => {
+  mod.store = await import('../src/store/index.js');
+  await mod.store.openStore();
+  await (await import('../src/seed.js')).bootstrap();
+  mod.sim = await import('../src/services/similarity.js');
+  mod.rem = await import('../src/services/reminders.js');
+  mod.late = await import('../src/services/lateness.js');
+  const { createApp } = await import('../src/app.js');
+  server = createApp().listen(0);
+  base = `http://127.0.0.1:${server.address().port}/api`;
+  await login('admin', 'admin@nexus.edu'); await login('t', 'teacher@nexus.edu'); await login('t2', 'vikram@nexus.edu');
+  await login('s', 'student@nexus.edu'); await login('s2', 'simran.kaur@nexus.edu'); await login('other', 'tanvi.arora@nexus.edu');
+});
+after(async () => { await mod.sim.idle(); (await import('../src/services/extract.js')).stopWorker(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+test('penalty rules', () => {
+  const a = { dueAt: '2026-01-01T10:00:00.000Z', graceHours: 6, penaltyPerDay: 10, maxPenaltyPct: 25 };
+  const l = (t, e) => mod.late.lateness(a, e || [], t);
+  assert.equal(l('2026-01-01T10:00:00.000Z').timing, 'on_time');
+  assert.equal(l('2026-01-01T16:00:00.000Z').timing, 'grace');
+  assert.deepEqual([l('2026-01-01T16:00:01.000Z').daysLate, l('2026-01-01T16:00:01.000Z').penaltyPct], [1, 10]);
+  assert.equal(l('2026-01-02T16:00:01.000Z').penaltyPct, 20);
+  assert.equal(l('2026-01-09T16:00:01.000Z').penaltyPct, 25);
+  const ext = [{ status: 'approved', newDueAt: '2026-01-05T10:00:00.000Z' }];
+  assert.equal(l('2026-01-05T09:00:00.000Z', ext).timing, 'on_time');
+  assert.equal(l('2026-01-05T09:00:00.000Z', [{ ...ext[0], status: 'pending' }]).timing, 'late');
+  assert.equal(mod.late.finalMarks(18, 10, false), 16.2);
+  assert.equal(mod.late.finalMarks(18, 10, true), 18);
+});
+
+test('sign-in and role separation', async () => {
+  assert.equal((await call(null, 'POST', '/auth/login', { email: 'admin@nexus.edu', password: 'nope' })).status, 401);
+  assert.equal((await call(null, 'GET', '/me')).status, 401);
+  assert.equal((await call('s', 'GET', '/admin/users?role=student')).status, 403);
+  assert.equal((await call('s', 'GET', '/teacher/assignments')).status, 403);
+  assert.equal((await call('t', 'GET', '/admin/overview')).status, 403);
+  const good = tokens.s; tokens.bad = good.slice(0, -2) + 'xx';
+  assert.equal((await call('bad', 'GET', '/me')).status, 401);
+});
+
+test('admin manages years, classes, subjects and people, with guards', async () => {
+  const y = await call('admin', 'POST', '/admin/years', { name: '2040-41', startsOn: '2040-07-01', endsOn: '2041-06-30', active: false });
+  const c = await call('admin', 'POST', '/admin/classes', { name: 'BCA 1-Z', level: 1, yearId: y.id, teacherIds: [] });
+  assert.equal((await call('admin', 'DELETE', `/admin/years/${y.id}`)).status, 409);
+  const t = await call('admin', 'POST', '/admin/users', { role: 'teacher', name: 'New Teacher', email: 'nt@nexus.edu' });
+  assert.ok(t.password.length >= 8);
+  assert.equal((await login('nt', 'nt@nexus.edu', t.password)).status, 200);
+  const s = await call('admin', 'POST', '/admin/subjects', { name: 'Maths', code: 'm1', classId: c.id, teacherId: t.id });
+  assert.equal(s.code, 'M1');
+  const cls = (await call('admin', 'GET', '/admin/classes')).list.find((x) => x.id === c.id);
+  assert.deepEqual(cls.teacherIds, [t.id]); // teaching a subject grants access to the class
+  assert.equal((await call('admin', 'DELETE', `/admin/users/${t.id}`)).status, 409);
+  const bad = await call('admin', 'POST', '/admin/students/import', { classId: c.id, text: 'Roll,Name,Email\nZ1,Asha,asha@nexus.edu\nZ1,Ravi,not-an-email' });
+  assert.equal(bad.status, 400);
+  assert.equal((await mod.store.db.list('users', { email: 'asha@nexus.edu' })).length, 0); // all or nothing
+  const ok = await call('admin', 'POST', '/admin/students/import', { classId: c.id, text: 'Roll,Name,Email\nZ1,Asha,asha@nexus.edu\nZ2,Ravi,ravi@nexus.edu' });
+  assert.equal(ok.created.length, 2);
+  assert.equal((await login('asha', 'asha@nexus.edu', ok.created[0].password)).status, 200);
+  assert.equal((await call('admin', 'DELETE', `/admin/classes/${c.id}`)).status, 409);
+  const asha = (await mod.store.db.list('users', { email: 'asha@nexus.edu' }))[0];
+  await call('admin', 'POST', `/admin/users/${asha.id}/reset-password`);
+  assert.equal((await call('asha', 'GET', '/me')).status, 401); // reset signs the student out
+  for (const u of [asha, (await mod.store.db.list('users', { email: 'ravi@nexus.edu' }))[0]]) assert.equal((await call('admin', 'DELETE', `/admin/users/${u.id}`)).status, 200);
+});
+
+test('demo analysis flags the copied essay and the shared handwriting, and nothing else', async () => {
+  const pairs = (await call('t', 'GET', '/teacher/pairs')).list;
+  const seen = pairs.map((p) => [[p.a.name, p.b.name].sort().join('+'), p.reasons.join()]).sort();
+  assert.deepEqual(seen, [['Arjun Sharma+Simran Kaur', 'similar_handwriting'], ['Harpreet Singh+Simran Kaur', 'copied_text']]);
+  const text = pairs.find((p) => p.reasons.includes('copied_text'));
+  const d = await call('t', 'GET', `/teacher/pairs/${text.id}`);
+  assert.ok(d.sideA.ranges.length && d.sideB.ranges.length);
+  assert.equal((await call('t2', 'GET', `/teacher/pairs/${text.id}`)).status, 404);
+  assert.equal((await call('t', 'PUT', `/teacher/pairs/${text.id}`, { status: 'confirmed', note: 'Spoke to both.' })).status, 200);
+  const again = await call('t', 'POST', `/teacher/assignments/${text.assignmentId}/analyze`);
+  assert.equal(again.pairs[0].status, 'confirmed'); // decision survives a re-run
+});
+
+test('full assignment life cycle', async () => {
+  const classes = (await call('t', 'GET', '/teacher/classes')).list;
+  assert.deepEqual(classes.map((c) => c.level), [1, 2, 3]);
+  const subject = classes[1].subjects[0];
+  assert.ok((await call('t', 'GET', `/teacher/classes/${classes[1].id}`)).yearName);
+  const form = { subjectId: subject.id, title: 'Joins', instructions: 'Explain joins.', dueAt: ahead(48 * H), maxMarks: 20, graceHours: 2, acceptLate: true, penaltyPerDay: 10, maxPenaltyPct: 50, allowedTypes: ['txt', 'pdf'] };
+  assert.equal((await call('t2', 'POST', '/teacher/assignments', form, [])).status, 404); // not their subject
+  assert.equal((await call('t', 'POST', '/teacher/assignments', { ...form, dueAt: ago(H) }, [])).status, 400);
+  const { id } = await call('t', 'POST', '/teacher/assignments', form, [['notes – ਨੋਟ.txt', 'Reference notes about joins']]);
+  const seen = await call('s', 'GET', `/student/assignments/${id}`);
+  assert.equal(seen.state, 'pending'); assert.equal(seen.files[0].name, 'notes – ਨੋਟ.txt'); assert.equal(seen.analysis, undefined);
+  assert.equal((await call('other', 'GET', `/student/assignments/${id}`)).status, 404); // other class
+  // reference download
+  const link = await call('s', 'POST', `/files/${seen.files[0].id}/link`, {});
+  assert.equal(await (await fetch(base.replace('/api', '') + link.url)).text(), 'Reference notes about joins');
+  assert.equal((await call('other', 'POST', `/files/${seen.files[0].id}/link`, {})).status, 404);
+  // reminders: nothing 48 h ahead, one each inside 24 h, never twice
+  await mod.rem.runReminders(); const at = Date.now() + 30 * H;
+  assert.ok((await mod.rem.runReminders(at)) >= 6); assert.equal(await mod.rem.runReminders(at), 0);
+  // extension
+  assert.equal((await call('s', 'POST', `/student/assignments/${id}/extension`, { requestedDueAt: ahead(24 * H), reason: 'I have been unwell.' })).status, 400);
+  assert.equal((await call('s', 'POST', `/student/assignments/${id}/extension`, { requestedDueAt: ahead(96 * H), reason: 'I have been unwell.' })).status, 200);
+  assert.equal((await call('s', 'POST', `/student/assignments/${id}/extension`, { requestedDueAt: ahead(99 * H), reason: 'I have been unwell.' })).status, 409);
+  const e = (await call('t', 'GET', '/teacher/extensions')).list.find((x) => x.assignmentId === id);
+  assert.equal((await call('t2', 'POST', `/teacher/extensions/${e.id}`, { approve: true, newDueAt: ahead(96 * H) })).status, 404);
+  assert.equal((await call('t', 'POST', `/teacher/extensions/${e.id}`, { approve: true, newDueAt: ahead(96 * H) })).status, 200);
+  assert.equal((await call('s', 'GET', `/student/assignments/${id}`)).extended, true);
+  // submit
+  const essay = 'An inner join returns only the rows that match in both tables while a left join keeps every row of the left table and fills the missing columns with null values so that nothing is lost from the first relation in the query.';
+  assert.equal((await call('s', 'POST', `/student/assignments/${id}/submit`, {}, [['a.docx', 'x']])).status, 400);
+  assert.equal((await call('s', 'POST', `/student/assignments/${id}/submit`, {}, [['a.exe', 'x']])).status, 400);
+  assert.equal((await call('s', 'POST', `/student/assignments/${id}/submit`, {}, [])).status, 400);
+  assert.equal((await call('s', 'POST', `/student/assignments/${id}/submit`, { comment: 'Done' }, [['joins.txt', essay]])).status, 200);
+  assert.equal((await call('s2', 'POST', `/student/assignments/${id}/submit`, {}, [['mine.txt', essay], ['broken.pdf', 'not a pdf']])).status, 200);
+  await mod.sim.idle();
+  const pairs = (await call('t', 'GET', `/teacher/assignments/${id}/pairs`)).pairs;
+  assert.deepEqual([pairs.length, pairs[0].reasons.includes('identical_file'), pairs[0].duplicate], [1, true, 1]);
+  // late submission: move this student's work two days past the class grace period
+  await mod.store.db.update('assignments', id, { dueAt: ago(28 * H) });
+  const row = (await call('t', 'GET', `/teacher/assignments/${id}`)).roster.find((x) => x.name === 'Simran Kaur');
+  assert.deepEqual([row.timing, row.daysLate, row.penaltyPct], ['late', 2, 20]);
+  const own = (await call('t', 'GET', `/teacher/assignments/${id}`)).roster.find((x) => x.name === 'Harpreet Singh');
+  assert.equal(own.timing, 'on_time'); // protected by the extension
+  // grade
+  assert.equal((await call('t', 'PUT', `/teacher/submissions/${row.submission.id}/grade`, { version: 1, marks: 25 })).status, 400);
+  assert.equal((await call('t', 'PUT', `/teacher/submissions/${row.submission.id}/grade`, { version: 9, marks: 10 })).status, 409);
+  assert.equal((await call('t2', 'PUT', `/teacher/submissions/${row.submission.id}/grade`, { version: 1, marks: 10 })).status, 404);
+  assert.equal((await call('t', 'PUT', `/teacher/submissions/${row.submission.id}/grade`, { version: 1, marks: 15, feedback: '=cmd()' })).status, 200);
+  const got = await call('s2', 'GET', `/student/assignments/${id}`);
+  assert.deepEqual([got.state, got.submission.marks, got.submission.final], ['graded', 15, 12]);
+  assert.equal((await call('s2', 'POST', `/student/assignments/${id}/submit`, {}, [['b.txt', 'x']])).status, 409);
+  // exports
+  const x = await call('t', 'POST', `/teacher/assignments/${id}/export`, { kind: 'csv' });
+  const sheet = await (await fetch(base.replace('/api', '') + x.url)).text();
+  assert.match(sheet, /Simran Kaur.*15,20,12,'=cmd\(\)/);
+  const z = await call('t', 'POST', `/teacher/assignments/${id}/export`, { kind: 'zip' });
+  const zip = Buffer.from(await (await fetch(base.replace('/api', '') + z.url)).arrayBuffer());
+  assert.equal(zip.subarray(0, 2).toString(), 'PK');
+  // closed
+  await call('t', 'PUT', `/teacher/assignments/${id}`, { ...form, dueAt: ago(28 * H), acceptLate: false, keepFiles: [] }, []);
+  await login('k', 'karan.malhotra@nexus.edu');
+  assert.equal((await call('k', 'POST', `/student/assignments/${id}/submit`, {}, [['b.txt', 'x']])).status, 403);
+  assert.equal((await call('t', 'DELETE', `/teacher/assignments/${id}`)).status, 200);
+  assert.equal((await mod.store.db.list('submissions', { assignmentId: id })).length, 0);
+});
+
+test('changing a password signs out other sessions', async () => {
+  tokens.old = tokens.other;
+  assert.equal((await call('other', 'POST', '/me/password', { current: 'wrong', next: 'newpass123' })).status, 400);
+  const r = await call('other', 'POST', '/me/password', { current: 'demo1234', next: 'newpass123' });
+  assert.equal(r.status, 200);
+  assert.equal((await call('old', 'GET', '/me')).status, 401);
+  assert.equal((await login('other', 'tanvi.arora@nexus.edu', 'newpass123')).status, 200);
+});

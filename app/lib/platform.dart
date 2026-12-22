@@ -1,0 +1,60 @@
+import 'dart:async';
+import 'dart:js_interop';
+import 'dart:typed_data';
+import 'package:web/web.dart' as web;
+
+class PickedFile {
+  PickedFile(this.name, this.bytes);
+  final String name;
+  final Uint8List bytes;
+  String get ext => name.contains('.') ? name.split('.').last.toLowerCase() : '';
+}
+
+String? readSetting(String key) {
+  try { return web.window.localStorage.getItem(key); } catch (_) { return null; }
+}
+
+void writeSetting(String key, String? value) {
+  try {
+    if (value == null) { web.window.localStorage.removeItem(key); } else { web.window.localStorage.setItem(key, value); }
+  } catch (_) {/* private browsing: stay signed in for this tab only */}
+}
+
+/// Opens the browser's file chooser.
+Future<List<PickedFile>> pickFiles({List<String> types = const [], bool multiple = true}) {
+  final done = Completer<List<PickedFile>>();
+  final input = web.HTMLInputElement()
+    ..type = 'file'
+    ..multiple = multiple
+    ..accept = types.map((t) => '.$t').join(',')
+    ..style.display = 'none';
+  web.document.body!.append(input);
+  void finish(List<PickedFile> v) { if (!done.isCompleted) done.complete(v); input.remove(); }
+  input.addEventListener('cancel', ((web.Event _) => finish([])).toJS);
+  input.addEventListener('change', ((web.Event _) { _read(input).then(finish, onError: (_) => finish([])); }).toJS);
+  input.click();
+  return done.future;
+}
+
+Future<List<PickedFile>> _read(web.HTMLInputElement input) async {
+  final files = input.files, out = <PickedFile>[];
+  for (var i = 0; i < (files?.length ?? 0); i++) {
+    final f = files!.item(i)!;
+    out.add(PickedFile(f.name, (await f.arrayBuffer().toDart).toDart.asUint8List()));
+  }
+  return out;
+}
+
+void openUrl(String url, {String? downloadAs}) {
+  final a = web.HTMLAnchorElement()..href = url;
+  if (downloadAs != null) { a.download = downloadAs; } else { a.target = '_blank'; a.rel = 'noopener'; }
+  web.document.body!.append(a);
+  a.click();
+  a.remove();
+}
+
+void saveText(String name, String text) {
+  final url = web.URL.createObjectURL(web.Blob([text.toJS].toJS, web.BlobPropertyBag(type: 'text/csv;charset=utf-8')));
+  openUrl(url, downloadAs: name);
+  Timer(const Duration(seconds: 10), () => web.URL.revokeObjectURL(url));
+}

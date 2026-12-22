@@ -1,0 +1,6 @@
+node_modules/
+server/data/
+server/.env
+*service-account*.json
+app/build/
+app/.dart_tool/

@@ -1,0 +1,65 @@
+# NexusAssign
+
+AI-powered assignment management for colleges. Flutter Web front end, Node.js back end, local or Firebase storage.
+
+## Run it
+
+You need Node.js 20 or newer. Flutter is only needed if you change the interface.
+
+    cd server
+    npm install
+    npm start
+
+Open http://localhost:8080. Demo accounts (password `demo1234`):
+
+| Role | Email |
+|---|---|
+| Admin | admin@nexus.edu |
+| Teacher | teacher@nexus.edu |
+| Student | student@nexus.edu |
+
+`npm run reset` deletes local data and restores the demo. `npm test` runs the test suite.
+
+## Use it for a real college
+
+1. Copy `server/.env.example` to `server/.env`. Set `DEMO_DATA=false`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
+2. Run `npm run reset`, then `npm start`. The demo passwords are public, so never put the demo online with real students.
+3. As admin, add in this order: academic year, teachers, classes, subjects, students (or import a list).
+4. Serve it over HTTPS, through your host or a reverse proxy.
+
+Local storage keeps everything in `server/data`; back that folder up. Run one server process per data folder.
+
+## Switch to Firebase
+
+1. Create a project. Turn on Authentication (Email/Password), Firestore and Storage.
+2. In Project settings > Service accounts, create a key. Keep the file private and outside the project folder.
+3. Fill in the Firebase lines in `server/.env`.
+4. Publish the locked-down rules: `firebase deploy --only firestore:rules,storage`.
+5. `npm start`. The first administrator is created from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
+
+The browser only talks to the Node server, which checks the role on every request.
+The app reads whole collections for some overview pages, which suits a department or small college; watch Firestore read costs beyond that.
+
+## Change the interface
+
+Edit `app/lib`, then run `./build-web.sh` (Flutter 3.50 or newer). It places the build in `server/public`.
+
+## How the similarity checks work
+
+They run on your own server; no student work is sent to an outside AI service.
+
+- **Copied text** (PDF, DOCX, text, code): shared 5-word sequences plus shared vocabulary. Text from the question and reference files is ignored.
+- **Same file or picture**: file fingerprint, and a visual fingerprint that survives resizing.
+- **Handwriting** (JPG, PNG, WEBP, scanned PDF, first 4 pages): the contour-hinge method (Bulacu and Schomaker, 2007), which measures slant, curvature and roundness of pen strokes.
+
+Handwriting was measured on 112 scanned pages by 38 writers from the public CVL database: 86% of same-writer pairs flagged, 0.15% of different-writer pairs flagged by mistake. The flag threshold was chosen on these same pages, and they are clean scans in Latin script. Expect weaker results on phone photos and other scripts. A flag is a reason to look, never proof.
+
+Not compared: old .doc files, slides, spreadsheets, zip contents and pictures inside Word files. Handwritten words are not read, so handwritten answers are compared by style only.
+
+## Rules built in
+
+- Grace period: no penalty. Penalty days are counted from the end of the grace period, and each started day counts.
+- The penalty is a share of the marks awarded, up to the limit you set. Teachers can waive it.
+- An approved extension moves the deadline for that student only.
+- Reminders appear in the app 24 hours and 3 hours before the deadline. No email or SMS is sent.
+- Students can replace files until the work is graded or closed.

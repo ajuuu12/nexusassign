@@ -1,0 +1,11 @@
+include: package:flutter_lints/flutter.yaml
+analyzer:
+  errors:
+    # Flutter is moving Material into its own package; the built-in one still works.
+    deprecated_member_use: ignore
+  exclude:
+    - build/**
+    - web/**
+linter:
+  rules:
+    curly_braces_in_flow_control_structures: false

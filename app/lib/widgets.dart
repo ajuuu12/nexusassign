@@ -1,0 +1,551 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'api.dart';
+import 'format.dart';
+import 'platform.dart';
+import 'theme.dart';
+
+bool isCompact(BuildContext c) => MediaQuery.sizeOf(c).width < 900;
+
+/// Loads data, with loading, error + retry, and reload that keeps the old content visible.
+class Load<T> extends StatefulWidget {
+  const Load({super.key, required this.fetch, required this.builder});
+  final Future<T> Function() fetch;
+  final Widget Function(BuildContext, T data, Future<void> Function() reload) builder;
+  @override
+  State<Load<T>> createState() => _LoadState<T>();
+}
+
+class _LoadState<T> extends State<Load<T>> {
+  T? data;
+  Object? error;
+  int run = 0;
+
+  @override
+  void initState() { super.initState(); reload(); }
+
+  Future<void> reload() async {
+    final mine = ++run;
+    try {
+      final d = await widget.fetch();
+      if (mounted && mine == run) setState(() { data = d; error = null; });
+    } catch (e) {
+      if (!mounted || mine != run) return;
+      if (data != null) { toast(context, errorText(e)); } else { setState(() => error = e); }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (data != null) return widget.builder(context, data as T, reload);
+    if (error != null) {
+      return Center(child: Notice(title: 'This page did not load', text: errorText(error!), action: OutlinedButton(onPressed: () { setState(() => error = null); reload(); }, child: const Text('Try again'))));
+    }
+    return const Center(child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, semanticsLabel: 'Loading')));
+  }
+}
+
+/// Standard page: title row, optional actions, scrolling content.
+class PageBody extends StatelessWidget {
+  const PageBody({super.key, required this.title, this.subtitle, this.above, this.actions = const [], required this.children, this.maxWidth = 1240});
+  final String title;
+  final String? subtitle;
+  final Widget? above;
+  final List<Widget> actions, children;
+  final double maxWidth;
+  @override
+  Widget build(BuildContext context) {
+    final pad = isCompact(context) ? 16.0 : 36.0;
+    return Scrollbar(
+      child: SingleChildScrollView(
+        primary: true,
+        padding: EdgeInsets.fromLTRB(pad, isCompact(context) ? 16 : 32, pad, 56),
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (above != null) Align(alignment: Alignment.centerLeft, child: above),
+              Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 24, runSpacing: 14, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Semantics(header: true, child: Text(title, style: Theme.of(context).textTheme.headlineSmall)),
+                  if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(subtitle!, style: const TextStyle(color: C.muted))),
+                ]),
+                if (actions.isNotEmpty) Wrap(spacing: 10, runSpacing: 10, children: actions),
+              ]),
+              const SizedBox(height: 22),
+              ...children,
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class BackLink extends StatelessWidget {
+  const BackLink(this.label, this.onTap, {super.key});
+  final String label;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Transform.translate(offset: const Offset(-12, 0), child: TextButton.icon(onPressed: onTap, icon: const Icon(Icons.arrow_back, size: 18), label: Text(label)));
+}
+
+class Panel extends StatelessWidget {
+  const Panel({super.key, this.title, this.trailing, required this.child, this.padding = const EdgeInsets.all(20)});
+  final String? title;
+  final Widget? trailing;
+  final Widget child;
+  final EdgeInsets padding;
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 20),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(color: C.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: C.line), boxShadow: const [BoxShadow(color: Color(0x0A263A35), blurRadius: 10, offset: Offset(0, 2))]),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (title != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 12, 0),
+                child: Row(children: [Expanded(child: Semantics(header: true, child: Text(title!, style: Theme.of(context).textTheme.titleMedium))), ?trailing]),
+              ),
+            Padding(padding: padding, child: child),
+          ]),
+        ),
+      );
+}
+
+class Notice extends StatelessWidget {
+  const Notice({super.key, required this.title, required this.text, this.action});
+  final String title, text;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(title, textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          ConstrainedBox(constraints: const BoxConstraints(maxWidth: 440), child: Text(text, textAlign: TextAlign.center, style: const TextStyle(color: C.muted))),
+          if (action != null) Padding(padding: const EdgeInsets.only(top: 16), child: action),
+        ]),
+      );
+}
+
+enum Tone { neutral, green, amber, red, blue }
+
+(Color, Color) toneColors(Tone t) => switch (t) {
+      Tone.neutral => (C.muted, C.soft), Tone.green => (C.green, C.greenSoft), Tone.amber => (C.amber, C.amberSoft),
+      Tone.red => (C.red, C.redSoft), Tone.blue => (C.blue, C.blueSoft),
+    };
+
+class Tag extends StatelessWidget {
+  const Tag(this.text, {super.key, this.tone = Tone.neutral, this.colors});
+  final String text;
+  final Tone tone;
+  final (Color, Color)? colors;
+  @override
+  Widget build(BuildContext context) {
+    final (fg, bg) = colors ?? toneColors(tone);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(5)),
+      child: Text(text, style: TextStyle(color: fg, fontSize: 12.5, height: 1.35, fontWeight: FontWeight.w600)),
+    );
+  }
+}
+
+class LevelTag extends StatelessWidget {
+  const LevelTag(this.level, {super.key});
+  final int? level;
+  @override
+  Widget build(BuildContext context) => Tag(levelName(level), colors: C.level(level));
+}
+
+class Banner2 extends StatelessWidget {
+  const Banner2(this.text, {super.key, this.tone = Tone.amber, this.action});
+  final String text;
+  final Tone tone;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) {
+    final (fg, bg) = toneColors(tone);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+      child: Row(children: [Expanded(child: Text(text, style: TextStyle(color: fg, fontWeight: FontWeight.w500))), ?action]),
+    );
+  }
+}
+
+class Col {
+  const Col(this.label, {this.flex = 2});
+  final String label;
+  final int flex;
+}
+
+class RowItem {
+  const RowItem(this.cells, {this.onTap, this.menu});
+  final List<Widget> cells;
+  final VoidCallback? onTap;
+  final Widget? menu;
+}
+
+/// A table on wide screens; on phones each row stacks into a labelled card.
+class DataList extends StatelessWidget {
+  const DataList({super.key, required this.cols, required this.rows});
+  final List<Col> cols;
+  final List<RowItem> rows;
+  @override
+  Widget build(BuildContext context) {
+    final compact = isCompact(context), hasMenu = rows.any((r) => r.menu != null);
+    const head = TextStyle(color: C.muted, fontSize: 13, fontWeight: FontWeight.w500);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (!compact)
+        Container(
+          color: C.bg,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
+          child: Row(children: [
+            for (final c in cols) Expanded(flex: c.flex, child: Padding(padding: const EdgeInsets.only(right: 12), child: Text(c.label, style: head))),
+            if (hasMenu) const SizedBox(width: 44),
+          ]),
+        ),
+      for (final (i, r) in rows.indexed)
+        InkWell(
+          onTap: r.onTap,
+          child: Container(
+            decoration: BoxDecoration(border: i == 0 && compact ? null : const Border(top: BorderSide(color: C.line))),
+            padding: EdgeInsets.fromLTRB(20, 14, compact ? 8 : 20, 14),
+            child: compact
+                ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        r.cells.first,
+                        const SizedBox(height: 8),
+                        Wrap(spacing: 20, runSpacing: 8, children: [
+                          for (var k = 1; k < cols.length; k++) Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(cols[k].label, style: head.copyWith(fontSize: 12)), r.cells[k]]),
+                        ]),
+                      ]),
+                    ),
+                    if (r.menu != null) r.menu! else if (r.onTap != null) const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.chevron_right, color: C.muted)),
+                  ])
+                : Row(children: [
+                    for (var k = 0; k < cols.length; k++) Expanded(flex: cols[k].flex, child: Padding(padding: const EdgeInsets.only(right: 12), child: Align(alignment: Alignment.centerLeft, child: r.cells[k]))),
+                    if (hasMenu) SizedBox(width: 44, child: r.menu),
+                  ]),
+          ),
+        ),
+    ]);
+  }
+}
+
+/// Bold line with a quiet second line.
+class Two extends StatelessWidget {
+  const Two(this.a, this.b, {super.key});
+  final String a, b;
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(a, style: const TextStyle(fontWeight: FontWeight.w600)),
+        if (b.isNotEmpty) Text(b, style: const TextStyle(color: C.muted, fontSize: 13)),
+      ]);
+}
+
+class RowMenu extends StatelessWidget {
+  const RowMenu(this.items, {super.key});
+  final Map<String, VoidCallback> items;
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<VoidCallback>(
+        tooltip: 'More actions', icon: const Icon(Icons.more_horiz, color: C.muted), onSelected: (f) => f(),
+        itemBuilder: (_) => [for (final e in items.entries) PopupMenuItem(value: e.value, child: Text(e.key, style: TextStyle(color: e.key.startsWith('Delete') ? C.red : C.ink)))],
+      );
+}
+
+class Labelled extends StatelessWidget {
+  const Labelled(this.label, this.child, {super.key, this.help});
+  final String label;
+  final String? help;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ExcludeSemantics(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500))),
+          const SizedBox(height: 6),
+          child,
+          if (help != null) Padding(padding: const EdgeInsets.only(top: 5), child: Text(help!, style: Theme.of(context).textTheme.bodySmall)),
+        ]),
+      );
+}
+
+class Field extends StatelessWidget {
+  const Field(this.label, this.controller, {super.key, this.help, this.lines = 1, this.number = false, this.hint, this.secret = false, this.autofocus = false, this.onSubmit, this.onChanged, this.autofill});
+  final String label;
+  final TextEditingController controller;
+  final String? help, hint;
+  final int lines;
+  final bool number, secret, autofocus;
+  final VoidCallback? onSubmit;
+  final ValueChanged<String>? onChanged;
+  final Iterable<String>? autofill;
+  @override
+  Widget build(BuildContext context) => Labelled(
+        label, help: help,
+        Semantics(
+          label: label,
+          child: TextField(
+            controller: controller, minLines: secret ? 1 : lines, maxLines: secret ? 1 : (lines == 1 ? 1 : lines + 8), obscureText: secret, autofocus: autofocus, autofillHints: autofill,
+            keyboardType: number ? const TextInputType.numberWithOptions(decimal: true) : (lines > 1 ? TextInputType.multiline : TextInputType.text),
+            inputFormatters: number ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))] : null,
+            decoration: InputDecoration(hintText: hint), onChanged: onChanged, onSubmitted: onSubmit == null ? null : (_) => onSubmit!(),
+          ),
+        ),
+      );
+}
+
+class Pick<T> extends StatelessWidget {
+  const Pick(this.label, {super.key, required this.value, required this.options, required this.onChanged, this.help, this.hint});
+  final String label;
+  final String? help, hint;
+  final T? value;
+  final Map<T, String> options;
+  final ValueChanged<T?>? onChanged;
+  @override
+  Widget build(BuildContext context) => Labelled(
+        label, help: help,
+        Semantics(
+          label: label,
+          child: DropdownButtonFormField<T>(
+            initialValue: options.containsKey(value) ? value : null, isExpanded: true, hint: Text(hint ?? 'Choose'), onChanged: onChanged,
+            style: const TextStyle(fontFamily: 'Plex', fontSize: 14, color: C.ink), dropdownColor: C.surface, borderRadius: BorderRadius.circular(8),
+            items: [for (final e in options.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
+          ),
+        ),
+      );
+}
+
+class DateField extends StatelessWidget {
+  const DateField(this.label, {super.key, required this.value, required this.onChanged, this.time = false, this.first, this.help});
+  final String label;
+  final DateTime? value;
+  final ValueChanged<DateTime> onChanged;
+  final bool time;
+  final DateTime? first;
+  final String? help;
+  @override
+  Widget build(BuildContext context) {
+    Future<void> pick() async {
+      final from = first ?? DateTime(2020), start = value != null && value!.isAfter(from) ? value! : (first ?? DateTime.now()).add(const Duration(days: 1));
+      final d = await showDatePicker(context: context, initialDate: start, firstDate: DateUtils.dateOnly(from), lastDate: DateTime(2100));
+      if (d == null || !context.mounted) return;
+      if (!time) return onChanged(d);
+      final t = await showTimePicker(context: context, initialTime: value == null ? const TimeOfDay(hour: 17, minute: 0) : TimeOfDay.fromDateTime(value!));
+      if (t != null) onChanged(DateTime(d.year, d.month, d.day, t.hour, t.minute));
+    }
+
+    final iso = value?.toIso8601String();
+    return Labelled(
+      label, help: help,
+      OutlinedButton(
+        onPressed: pick,
+        style: OutlinedButton.styleFrom(alignment: Alignment.centerLeft, minimumSize: const Size(0, 46), padding: const EdgeInsets.symmetric(horizontal: 14), side: const BorderSide(color: C.lineStrong), textStyle: const TextStyle(fontFamily: 'Plex', fontSize: 14)),
+        child: Row(children: [Expanded(child: Text(iso == null ? 'Choose a date' : (time ? when(iso) : day(iso)), semanticsLabel: '$label: ${iso == null ? 'not set' : (time ? when(iso) : day(iso))}')), const Icon(Icons.calendar_today_outlined, size: 17, color: C.muted)]),
+      ),
+    );
+  }
+}
+
+/// A button that shows progress and blocks double clicks while its action runs.
+class Act extends StatefulWidget {
+  const Act(this.label, this.run, {super.key, this.primary = true, this.icon, this.danger = false});
+  final String label;
+  final Future<void> Function()? run;
+  final bool primary, danger;
+  final IconData? icon;
+  @override
+  State<Act> createState() => _ActState();
+}
+
+class _ActState extends State<Act> {
+  bool busy = false;
+  Future<void> go() async {
+    setState(() => busy = true);
+    try { await widget.run!(); } catch (e) { if (mounted) toast(context, errorText(e)); } finally { if (mounted) setState(() => busy = false); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final press = busy || widget.run == null ? null : go;
+    final child = Row(mainAxisSize: MainAxisSize.min, children: [
+      if (busy) const Padding(padding: EdgeInsets.only(right: 10), child: SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: C.muted)))
+      else if (widget.icon != null) Padding(padding: const EdgeInsets.only(right: 8), child: Icon(widget.icon, size: 18)),
+      Flexible(child: Text(widget.label)),
+    ]);
+    return widget.primary
+        ? FilledButton(onPressed: press, style: widget.danger ? FilledButton.styleFrom(backgroundColor: C.red) : null, child: child)
+        : OutlinedButton(onPressed: press, child: child);
+  }
+}
+
+void toast(BuildContext c, String text) => ScaffoldMessenger.of(c)
+  ..clearSnackBars()
+  ..showSnackBar(SnackBar(content: Text(text), width: MediaQuery.sizeOf(c).width < 460 ? MediaQuery.sizeOf(c).width - 32 : 420, duration: Duration(seconds: text.length > 70 ? 7 : 4)));
+
+/// Form in a dialog. Errors from the server appear above the buttons and nothing typed is lost.
+Future<bool> showForm(BuildContext context, {required String title, required String action, required List<Widget> Function(StateSetter) fields, required Future<void> Function() submit, bool danger = false}) async =>
+    await showDialog<bool>(context: context, barrierDismissible: danger, builder: (_) => _FormDialog(title, action, fields, submit, danger)) ?? false;
+
+class _FormDialog extends StatefulWidget {
+  const _FormDialog(this.title, this.action, this.fields, this.submit, this.danger);
+  final String title, action;
+  final List<Widget> Function(StateSetter) fields;
+  final Future<void> Function() submit;
+  final bool danger;
+  @override
+  State<_FormDialog> createState() => _FormDialogState();
+}
+
+class _FormDialogState extends State<_FormDialog> {
+  String? error;
+  Future<void> go() async {
+    setState(() => error = null);
+    try {
+      await widget.submit();
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) setState(() => error = errorText(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 500),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(padding: const EdgeInsets.fromLTRB(24, 22, 24, 12), child: Semantics(header: true, child: Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)))),
+            Flexible(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(24, 4, 24, 4), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widget.fields(setState)))),
+            if (error != null) Padding(padding: const EdgeInsets.fromLTRB(24, 8, 24, 0), child: Semantics(liveRegion: true, child: Banner2(error!, tone: Tone.red))),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+              child: Wrap(alignment: WrapAlignment.end, spacing: 10, runSpacing: 10, children: [
+                TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                Act(widget.action, go, danger: widget.danger),
+              ]),
+            ),
+          ]),
+        ),
+      );
+}
+
+Future<bool> confirm(BuildContext c, {required String title, required String text, required String action, required Future<void> Function() run}) =>
+    showForm(c, title: title, action: action, danger: true, submit: run, fields: (_) => [Text(text), const SizedBox(height: 8)]);
+
+class SearchBox extends StatelessWidget {
+  const SearchBox({super.key, required this.hint, required this.onChanged});
+  final String hint;
+  final ValueChanged<String> onChanged;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: isCompact(context) ? double.infinity : 280,
+        child: Semantics(label: hint, child: TextField(onChanged: onChanged, decoration: InputDecoration(hintText: hint, prefixIcon: const Icon(Icons.search, size: 19, color: C.muted)))),
+      );
+}
+
+const imageTypes = {'jpg', 'jpeg', 'png', 'webp'};
+
+class FileRow extends StatelessWidget {
+  const FileRow(this.file, {super.key, this.onRemove});
+  final J file;
+  final VoidCallback? onRemove;
+  @override
+  Widget build(BuildContext context) {
+    final ext = '${file['ext']}', canView = file['id'] != null && (ext == 'pdf' || imageTypes.contains(ext));
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: C.line)),
+      child: Row(children: [
+        Container(width: 42, alignment: Alignment.center, padding: const EdgeInsets.symmetric(vertical: 4), decoration: BoxDecoration(color: C.soft, borderRadius: BorderRadius.circular(4)), child: Text(ext.toUpperCase(), style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: C.muted))),
+        const SizedBox(width: 12),
+        Expanded(child: Two('${file['name']}', fileSize(file['size'] ?? 0))),
+        if (canView) IconButton(tooltip: 'Open ${file['name']} in a new tab', icon: const Icon(Icons.open_in_new, size: 19), onPressed: () => _try(context, () => api.open(file))),
+        if (file['id'] != null && onRemove == null) IconButton(tooltip: 'Download ${file['name']}', icon: const Icon(Icons.download_outlined, size: 20), onPressed: () => _try(context, () => api.download(file))),
+        if (onRemove != null) IconButton(tooltip: 'Remove ${file['name']}', icon: const Icon(Icons.close, size: 19), onPressed: onRemove),
+      ]),
+    );
+  }
+
+  Future<void> _try(BuildContext c, Future<void> Function() f) async { try { await f(); } catch (e) { if (c.mounted) toast(c, errorText(e)); } }
+}
+
+/// Shows an uploaded picture inside the page.
+class Picture extends StatefulWidget {
+  const Picture(this.file, {super.key});
+  final J file;
+  @override
+  State<Picture> createState() => _PictureState();
+}
+
+class _PictureState extends State<Picture> {
+  late final link = api.fileLink(widget.file['id'], inline: true);
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+        future: link,
+        builder: (_, s) => ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: s.hasData
+              ? InkWell(
+                  onTap: () => showDialog(context: context, builder: (_) => Dialog.fullscreen(backgroundColor: C.bg, child: Stack(children: [
+                    Positioned.fill(child: InteractiveViewer(maxScale: 6, child: Image.network(s.data!, semanticLabel: widget.file['name']))),
+                    Positioned(top: 12, right: 12, child: FilledButton.icon(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close, size: 18), label: const Text('Close'))),
+                  ]))),
+                  child: Image.network(s.data!, fit: BoxFit.fitWidth, width: double.infinity, semanticLabel: 'Enlarge ${widget.file['name']}', errorBuilder: (_, _, _) => const _NoPreview()),
+                )
+              : s.hasError ? const _NoPreview() : const SizedBox(height: 240, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
+        ),
+      );
+}
+
+class _NoPreview extends StatelessWidget {
+  const _NoPreview();
+  @override
+  Widget build(BuildContext context) => Container(color: C.soft, height: 100, alignment: Alignment.center, child: const Text('Preview not available. Open or download the file instead.'));
+}
+
+/// Choose files, check size and type straight away, and list them.
+class FilePickerBox extends StatelessWidget {
+  const FilePickerBox({super.key, required this.files, required this.onChanged, this.types = const [], this.label = 'Choose files'});
+  final List<PickedFile> files;
+  final ValueChanged<List<PickedFile>> onChanged;
+  final List<String> types;
+  final String label;
+  @override
+  Widget build(BuildContext context) {
+    final limit = (session.config['maxFileMb'] ?? 20) as num;
+    final allowed = types.isEmpty ? List<String>.from(session.config['types'] ?? []) : types;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final f in files) FileRow({'name': f.name, 'ext': f.ext, 'size': f.bytes.length}, onRemove: () => onChanged([...files]..remove(f))),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          icon: const Icon(Icons.attach_file, size: 18), label: Text(files.isEmpty ? label : 'Add more files'),
+          onPressed: () async {
+            final got = await pickFiles(types: allowed);
+            String? problem;
+            final ok = [...files];
+            for (final f in got) {
+              if (!allowed.contains(f.ext)) { problem = '"${f.name}" is not an accepted file type.'; }
+              else if (f.bytes.length > limit * 1048576) { problem = '"${f.name}" is larger than $limit MB.'; }
+              else if (f.bytes.isEmpty) { problem = '"${f.name}" is empty.'; }
+              else if (ok.length >= 10) { problem = 'You can add up to 10 files.'; }
+              else { ok.add(f); }
+            }
+            if (problem != null && context.mounted) toast(context, problem);
+            if (ok.length != files.length) onChanged(ok);
+          },
+        ),
+      ),
+    ]);
+  }
+}

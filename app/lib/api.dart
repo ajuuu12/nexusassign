@@ -1,0 +1,124 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'platform.dart';
+
+typedef J = Map<String, dynamic>;
+
+class ApiError implements Exception {
+  ApiError(this.message, [this.status = 0]);
+  final String message;
+  final int status;
+  @override
+  String toString() => message;
+}
+
+String errorText(Object e) => e is ApiError ? e.message : 'Something went wrong. Please try again.';
+
+final api = Api();
+final session = Session();
+
+class Api {
+  final _client = http.Client();
+
+  Future<dynamic> get(String path) => _send(http.Request('GET', _uri(path)));
+  Future<dynamic> post(String path, [Object? body]) => _json('POST', path, body);
+  Future<dynamic> put(String path, [Object? body]) => _json('PUT', path, body);
+  Future<dynamic> delete(String path) => _send(http.Request('DELETE', _uri(path)));
+
+  Future<dynamic> upload(String method, String path, J data, List<PickedFile> files) {
+    final r = http.MultipartRequest(method, _uri(path))..fields['data'] = jsonEncode(data);
+    for (final f in files) { r.files.add(http.MultipartFile.fromBytes('files', f.bytes, filename: f.name)); }
+    return _send(r);
+  }
+
+  Future<dynamic> _json(String method, String path, Object? body) {
+    final r = http.Request(method, _uri(path))..headers['content-type'] = 'application/json';
+    r.body = jsonEncode(body ?? {});
+    return _send(r);
+  }
+
+  Uri _uri(String path) => Uri.base.resolve('/api$path');
+
+  Future<dynamic> _send(http.BaseRequest r) async {
+    final token = session.token;
+    if (token != null) r.headers['authorization'] = 'Bearer $token';
+    final http.Response res;
+    try {
+      res = await http.Response.fromStream(await _client.send(r));
+    } catch (_) {
+      throw ApiError('Could not reach the server. Check your connection and try again.');
+    }
+    dynamic body;
+    try { body = jsonDecode(utf8.decode(res.bodyBytes)); } catch (_) {}
+    if (res.statusCode < 300 && body != null) return body;
+    if (res.statusCode == 401 && token != null) session.end(expired: true);
+    throw ApiError(body is Map && body['error'] is String ? body['error'] : 'The server did not respond as expected. Please try again.', res.statusCode);
+  }
+
+  Future<String> fileLink(String id, {bool inline = false}) async => (await post('/files/$id/link', {'inline': inline}))['url'] as String;
+  Future<void> download(J file) async => openUrl(await fileLink(file['id']), downloadAs: file['name']);
+  Future<void> open(J file) async => openUrl(await fileLink(file['id'], inline: true));
+}
+
+class Session extends ChangeNotifier {
+  String? token = readSetting('nexus.token');
+  J? user;
+  J config = {};
+  bool ready = false, expired = false;
+  String? startError;
+  List<J> notifications = [];
+
+  String get role => user?['role'] ?? '';
+  int get unread => notifications.where((n) => n['read'] != true).length;
+
+  Future<void> start() async {
+    startError = null;
+    ready = false;
+    notifyListeners();
+    try {
+      config = await api.get('/config');
+      if (token != null) user = await api.get('/me');
+    } on ApiError catch (e) {
+      if (e.status != 401) startError = e.message;
+    }
+    ready = startError == null;
+    notifyListeners();
+    refreshNotifications();
+  }
+
+  Future<void> signIn(String email, String password) async {
+    final r = await api.post('/auth/login', {'email': email, 'password': password});
+    setToken(r['token']);
+    user = r['user'];
+    expired = false;
+    notifyListeners();
+    refreshNotifications();
+  }
+
+  void setToken(String? t) { token = t; writeSetting('nexus.token', t); }
+
+  void end({bool expired = false}) {
+    if (token == null) return;
+    setToken(null);
+    user = null;
+    notifications = [];
+    this.expired = expired;
+    notifyListeners();
+  }
+
+  Future<void> refreshNotifications() async {
+    if (user == null) return;
+    final who = user!['id'];
+    try {
+      final list = List<J>.from(await api.get('/notifications'));
+      if (user?['id'] == who) { notifications = list; notifyListeners(); }
+    } catch (_) {/* the next poll tries again */}
+  }
+
+  Future<void> markRead([String? id]) async {
+    for (final n in notifications) { if (id == null || n['id'] == id) n['read'] = true; }
+    notifyListeners();
+    try { await api.post('/notifications/read', id == null ? {} : {'id': id}); } catch (_) {}
+  }
+}

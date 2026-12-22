@@ -1,0 +1,202 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'admin.dart' show fetchList;
+import 'api.dart';
+import 'format.dart';
+import 'theme.dart';
+import 'visuals.dart';
+import 'widgets.dart';
+
+class TeacherOverview extends StatelessWidget {
+  const TeacherOverview({super.key});
+  @override
+  Widget build(BuildContext context) => Load<J>(
+        fetch: () async => await api.get('/teacher/overview'),
+        builder: (context, d, _) {
+          final up = List<J>.from(d['upcoming']), grading = List<J>.from(d['grading']);
+          final waiting = [
+            (d['toGrade'] as int, 'submission to grade', 'submissions to grade', '/teacher/assignments', Icons.grading_outlined, (C.blue, C.blueSoft)),
+            (d['requests'] as int, 'extension request to answer', 'extension requests to answer', '/teacher/extensions', Icons.more_time, (C.amber, C.amberSoft)),
+            (d['flags'] as int, 'similar pair to review', 'similar pairs to review', '/teacher/similarity', Icons.compare_outlined, (C.red, C.redSoft)),
+          ];
+          return PageBody(
+            title: '${greeting()}, ${'${session.user?['name'] ?? ''}'.split(' ').first}', subtitle: 'Here is what needs your attention today.',
+            actions: [FilledButton.icon(onPressed: d['classes'] == 0 ? null : () => context.go('/teacher/assignments/new'), icon: const Icon(Icons.add, size: 18), label: const Text('New assignment'))],
+            children: [
+              if (d['classes'] == 0) const Banner2('No classes are assigned to you yet. Ask your administrator to add you to a class.'),
+              Tiles([for (final (n, one, many, to, icon, tone) in waiting) Tile(value: '$n', label: n == 1 ? one : many, icon: icon, colors: n == 0 ? (C.muted, C.soft) : tone, onTap: () => context.go(to))]),
+              Panel(title: 'Upcoming deadlines', padding: const EdgeInsets.only(top: 12), child: up.isEmpty ? const Notice(title: 'No open deadlines', text: 'Assignments that are still running appear here.') : AssignmentTable(up)),
+              if (grading.isNotEmpty) Panel(title: 'Ready to grade', padding: const EdgeInsets.only(top: 12), child: AssignmentTable(grading)),
+            ],
+          );
+        },
+      );
+}
+
+class AssignmentTable extends StatelessWidget {
+  const AssignmentTable(this.items, {super.key, this.showClass = true});
+  final List<J> items;
+  final bool showClass;
+  @override
+  Widget build(BuildContext context) => DataList(cols: [const Col('Assignment', flex: 5), if (showClass) const Col('Class', flex: 3), const Col('Deadline', flex: 3), const Col('Submitted', flex: 2), const Col('Graded', flex: 2)], rows: [
+        for (final a in items)
+          RowItem(onTap: () => context.go('/teacher/assignments/${a['id']}'), [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [DateTile(a['dueAt']), const SizedBox(width: 14), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Two(a['title'], a['subjectName']),
+              if (a['flags'] > 0 || a['requests'] > 0) Padding(padding: const EdgeInsets.only(top: 5), child: Wrap(spacing: 6, runSpacing: 4, children: [if (a['flags'] > 0) Tag(count(a['flags'], 'similar pair'), tone: Tone.red), if (a['requests'] > 0) Tag(count(a['requests'], 'request'), tone: Tone.amber)])),
+            ]))]),
+            if (showClass) Wrap(spacing: 8, runSpacing: 4, children: [Text('${a['className']}'), LevelTag(a['level'])]),
+            Two(when(a['dueAt']), relative(a['dueAt'])), Meter(a['submitted'], a['total']), Meter(a['graded'], a['submitted'], color: C.green),
+          ]),
+      ]);
+}
+
+/// First, Second and Third Year batches are kept apart with a switcher.
+class LevelSwitch extends StatelessWidget {
+  const LevelSwitch({super.key, required this.value, required this.counts, required this.onChanged, this.all = false});
+  final int value;
+  final Map<int, int> counts;
+  final ValueChanged<int> onChanged;
+  final bool all;
+  @override
+  Widget build(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final l in [if (all) 0, 1, 2, 3])
+          ChoiceChip(
+            label: Text('${l == 0 ? 'All years' : levelName(l)}  ${l == 0 ? counts.values.fold(0, (a, b) => a + b) : counts[l] ?? 0}'),
+            selected: value == l, selectedColor: l == 0 ? C.primarySoft : C.level(l).$2, side: BorderSide(color: value == l ? (l == 0 ? C.primary : C.level(l).$1) : const Color(0xFFC4CDCA)),
+            labelStyle: TextStyle(fontFamily: 'Plex', fontSize: 14, fontWeight: FontWeight.w600, color: value == l ? (l == 0 ? C.primary : C.level(l).$1) : C.ink), padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            onSelected: (_) => onChanged(l),
+          ),
+      ]);
+}
+
+Map<int, int> _levels(List<J> x) => {for (final l in [1, 2, 3]) l: x.where((c) => c['level'] == l).length};
+
+class TeacherClasses extends StatefulWidget {
+  const TeacherClasses({super.key});
+  @override
+  State<TeacherClasses> createState() => _TeacherClassesState();
+}
+
+class _TeacherClassesState extends State<TeacherClasses> {
+  int? level;
+  @override
+  Widget build(BuildContext context) => Load<List<J>>(
+        fetch: () => fetchList('/teacher/classes'),
+        builder: (context, all, _) {
+          final now = level ?? (all.isEmpty ? 1 : all.first['level'] as int), shown = all.where((c) => c['level'] == now).toList();
+          return PageBody(title: 'Classes', subtitle: 'Your batches in the active academic year', children: [
+            LevelSwitch(value: now, counts: _levels(all), onChanged: (l) => setState(() => level = l)),
+            const SizedBox(height: 16),
+            if (shown.isEmpty) Panel(child: Notice(title: 'No ${levelName(now)} classes', text: 'Your administrator decides which classes you teach.')),
+            for (final c in shown)
+              Panel(
+                title: c['name'], trailing: TextButton(onPressed: () => context.go('/teacher/classes/${c['id']}'), child: const Text('Open class')),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${count(c['students'], 'student')}, ${c['yearName']}', style: const TextStyle(color: C.muted)), const SizedBox(height: 10),
+                  if ((c['subjects'] as List).isEmpty) const Text('You have no subjects in this class yet. Open the class to add one.'),
+                  for (final s in List<J>.from(c['subjects'])) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${s['code']}   ${s['name']}')),
+                ]),
+              ),
+          ]);
+        },
+      );
+}
+
+class TeacherClass extends StatelessWidget {
+  const TeacherClass(this.id, {super.key});
+  final String id;
+
+  Future<void> subject(BuildContext context, J? s, Future<void> Function() reload) async {
+    final name = TextEditingController(text: s?['name']), code = TextEditingController(text: s?['code']);
+    if (await showForm(context, title: s == null ? 'Add subject' : 'Edit subject', action: s == null ? 'Add subject' : 'Save changes', fields: (_) => [Field('Subject name', name, autofocus: true), Field('Subject code', code, hint: 'BCA-201')], submit: () async {
+      final b = {'classId': id, 'name': name.text, 'code': code.text};
+      s == null ? await api.post('/teacher/subjects', b) : await api.put('/teacher/subjects/${s['id']}', b);
+    })) reload();
+  }
+
+  @override
+  Widget build(BuildContext context) => Load<J>(
+        fetch: () async => await api.get('/teacher/classes/$id'),
+        builder: (context, c, reload) {
+          final subjects = List<J>.from(c['subjects']), students = List<J>.from(c['students']), work = List<J>.from(c['assignments']);
+          return PageBody(above: BackLink('Classes', () => context.go('/teacher/classes')), title: c['name'], subtitle: '${levelName(c['level'])}, ${c['yearName']}', children: [
+            Panel(
+              title: 'Your subjects', padding: const EdgeInsets.only(top: 8), trailing: TextButton.icon(onPressed: () => subject(context, null, reload), icon: const Icon(Icons.add, size: 18), label: const Text('Add subject')),
+              child: subjects.isEmpty
+                  ? const Notice(title: 'No subjects yet', text: 'Add a subject so you can give assignments to this class.')
+                  : DataList(cols: const [Col('Subject', flex: 4), Col('Assignments'), Col('', flex: 3)], rows: [
+                      for (final s in subjects)
+                        RowItem([Two(s['name'], s['code']), Text('${s['assignments']}'), TextButton(onPressed: () => context.go('/teacher/assignments/new?subject=${s['id']}'), child: const Text('New assignment'))],
+                            menu: RowMenu({'Edit': () => subject(context, s, reload), 'Delete subject': () async { if (await confirm(context, title: 'Delete ${s['name']}?', text: 'Only subjects without assignments can be deleted.', action: 'Delete subject', run: () => api.delete('/teacher/subjects/${s['id']}'))) reload(); }})),
+                    ]),
+            ),
+            if (work.isNotEmpty) Panel(title: 'Assignments', padding: const EdgeInsets.only(top: 12), child: AssignmentTable(work, showClass: false)),
+            Panel(title: 'Students', padding: const EdgeInsets.only(top: 12), child: students.isEmpty ? const Notice(title: 'No students yet', text: 'Your administrator adds students to classes.') : DataList(cols: const [Col('Name', flex: 4), Col('Roll number', flex: 2), Col('Submitted', flex: 2)], rows: [
+              for (final s in students) RowItem([Person(s['name'], s['email']), Text('${s['rollNo']}'), Text('${s['submitted']} of ${s['total']}')]),
+            ])),
+          ]);
+        },
+      );
+}
+
+class TeacherAssignments extends StatefulWidget {
+  const TeacherAssignments({super.key});
+  @override
+  State<TeacherAssignments> createState() => _TeacherAssignmentsState();
+}
+
+class _TeacherAssignmentsState extends State<TeacherAssignments> {
+  int level = 0;
+  String q = '';
+  @override
+  Widget build(BuildContext context) => Load<List<J>>(
+        fetch: () => fetchList('/teacher/assignments'),
+        builder: (context, all, _) {
+          final shown = all.where((a) => (level == 0 || a['level'] == level) && '${a['title']} ${a['subjectName']} ${a['className']}'.toLowerCase().contains(q)).toList();
+          return PageBody(title: 'Assignments', subtitle: count(all.length, 'assignment'), actions: [FilledButton.icon(onPressed: () => context.go('/teacher/assignments/new'), icon: const Icon(Icons.add, size: 18), label: const Text('New assignment'))], children: [
+            Wrap(spacing: 16, runSpacing: 12, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [LevelSwitch(all: true, value: level, counts: _levels(all), onChanged: (l) => setState(() => level = l)), SearchBox(hint: 'Search assignments', onChanged: (v) => setState(() => q = v.trim().toLowerCase()))]),
+            const SizedBox(height: 16),
+            Panel(padding: EdgeInsets.zero, child: shown.isEmpty ? Notice(title: all.isEmpty ? 'No assignments yet' : 'No match', text: all.isEmpty ? 'Create your first assignment. Students are notified straight away.' : 'Try another year or search.') : AssignmentTable(shown)),
+          ]);
+        },
+      );
+}
+
+class ExtensionsPage extends StatelessWidget {
+  const ExtensionsPage({super.key});
+
+  Future<void> answer(BuildContext context, J e, bool yes, Future<void> Function() reload) async {
+    final note = TextEditingController();
+    DateTime to = local(e['requestedDueAt']);
+    if (await showForm(context, title: yes ? 'Approve for ${e['student']}' : 'Decline request from ${e['student']}', action: yes ? 'Approve' : 'Decline', fields: (set) => [
+      if (yes) DateField('New deadline', value: to, time: true, first: local(e['dueAt']), onChanged: (v) => set(() => to = v), help: 'Only for this student. The grace period and penalties count from here.'),
+      Field('Message to the student', note, lines: 2, help: 'Optional'),
+    ], submit: () => api.post('/teacher/extensions/${e['id']}', {'approve': yes, 'newDueAt': to.toUtc().toIso8601String(), 'note': note.text}))) reload();
+  }
+
+  @override
+  Widget build(BuildContext context) => Load<List<J>>(
+        fetch: () => fetchList('/teacher/extensions'),
+        builder: (context, all, reload) {
+          final open = all.where((e) => e['status'] == 'pending').toList(), done = all.where((e) => e['status'] != 'pending').toList();
+          return PageBody(title: 'Extension requests', subtitle: open.isEmpty ? 'Nothing waiting for an answer' : '${count(open.length, 'request')} waiting for an answer', children: [
+            if (all.isEmpty) const Panel(child: Notice(title: 'No requests', text: 'When a student asks for more time, you can answer here.')),
+            for (final e in open)
+              Panel(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Person('${e['student']}', '${e['rollNo']}, ${e['className']}'), const SizedBox(height: 10),
+                  Text('${e['title']}', style: const TextStyle(fontWeight: FontWeight.w500)),
+                  Text('Due ${when(e['dueAt'])}. Asks for ${when(e['requestedDueAt'])}.', style: const TextStyle(color: C.muted)), const SizedBox(height: 10),
+                  Text('${e['reason']}', style: Theme.of(context).textTheme.bodyLarge), const SizedBox(height: 16),
+                  Wrap(spacing: 10, runSpacing: 10, children: [FilledButton(onPressed: () => answer(context, e, true, reload), child: const Text('Approve')), OutlinedButton(onPressed: () => answer(context, e, false, reload), child: const Text('Decline'))]),
+                ]),
+              ),
+            if (done.isNotEmpty)
+              Panel(title: 'Answered', padding: const EdgeInsets.only(top: 12), child: DataList(cols: const [Col('Student', flex: 3), Col('Assignment', flex: 4), Col('Answer', flex: 4)], rows: [
+                for (final e in done) RowItem([Person(e['student'], e['rollNo']), Text('${e['title']}'), Tag(e['status'] == 'approved' ? 'Approved until ${when(e['newDueAt'])}' : 'Declined', tone: e['status'] == 'approved' ? Tone.green : Tone.neutral)]),
+              ])),
+          ]);
+        },
+      );
+}
