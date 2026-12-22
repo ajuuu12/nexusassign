@@ -1,5 +1,7 @@
 import express from 'express';
 import cors from 'cors';
+import path from 'node:path';
+import { ROOT } from './config.js';
 import { fail } from './http.js';
 import { requireRole, requireUser } from './auth.js';
 import shared from './routes/shared.js';
@@ -14,7 +16,7 @@ export function createApp() {
 
   // CORS for cross-origin frontend calls
   app.use(cors({
-    origin: process.env.FRONTEND_URL || '*',
+    origin: process.env.FRONTEND_URL || false,
     credentials: true,
   }));
 
@@ -28,13 +30,21 @@ export function createApp() {
   app.use('/api', shared);
   app.use('/api', (req, res, next) => next(fail(404, 'Not found.')));
 
+  // The documented local server still serves Flutter (Vercel serves /public).
+  if (process.env.VERCEL !== '1') {
+    const web = path.join(ROOT, 'public');
+    app.use(express.static(web));
+    app.get(['/', '/login', '/admin', '/admin/*', '/teacher', '/teacher/*', '/student', '/student/*'],
+      (req, res) => res.sendFile(path.join(web, 'index.html')));
+  }
+
   // Error handler
   app.use((err, req, res, next) => {
     const status = err.status || 500;
     if (status >= 500) console.error(err);
     if (res.headersSent) return next(err);
     res.status(status).json({
-      error: err.expose && status < 500 ? 'Malformed request.' : (err.message || 'Something went wrong on the server. Please try again.'),
+      error: status >= 500 ? 'Something went wrong on the server. Please try again.' : (err.message || 'Malformed request.'),
     });
   });
 

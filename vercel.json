@@ -1,21 +1,23 @@
 {
-  "version": 2,
-  "builds": [
-    { "src": "api/index.js", "use": "@vercel/node" },
-    { "src": "public/**", "use": "@vercel/static" }
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run vercel-build",
+  "outputDirectory": "public",
+  "functions": {
+    "api/nexus.js": {
+      "includeFiles": "server/{demo-files/**,src/services/extract-worker.js}",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    { "source": "/api/:route(.*)", "destination": "/api/nexus?__nexus_route=:route" },
+    { "source": "/login", "destination": "/index.html" },
+    { "source": "/admin/:path*", "destination": "/index.html" },
+    { "source": "/teacher/:path*", "destination": "/index.html" },
+    { "source": "/student/:path*", "destination": "/index.html" }
   ],
-  "routes": [
-    { "src": "/api/(.*)", "dest": "/api/index.js" },
-    { "src": "/assets/(.*)", "headers": { "Cache-Control": "public, max-age=86400" }, "dest": "/public/assets/$1" },
-    { "src": "/canvaskit/(.*)", "headers": { "Cache-Control": "public, max-age=86400" }, "dest": "/public/canvaskit/$1" },
-    { "src": "/flutter.js", "dest": "/public/flutter.js" },
-    { "src": "/flutter_bootstrap.js", "dest": "/public/flutter_bootstrap.js" },
-    { "src": "/flutter_service_worker.js", "dest": "/public/flutter_service_worker.js" },
-    { "src": "/main.dart.js", "dest": "/public/main.dart.js" },
-    { "src": "/favicon.svg", "dest": "/public/favicon.svg" },
-    { "src": "/manifest.json", "dest": "/public/manifest.json" },
-    { "src": "/version.json", "dest": "/public/version.json" },
-    { "src": "/index.html", "dest": "/public/index.html" },
-    { "src": "/(.*)", "dest": "/public/index.html" }
+  "headers": [
+    { "source": "/flutter_bootstrap.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/flutter_service_worker.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
   ]
 }

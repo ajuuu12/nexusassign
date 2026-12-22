@@ -157,3 +157,32 @@ create index if not exists idx_pairs_assignmentId on pairs(assignmentId);
 
 -- Storage bucket (run separately in the Storage UI or via API):
 -- insert into storage.buckets (id, name, public) values ('uploads', 'uploads', false);
+
+-- Existing deployments can re-run the schema safely. The analysis worker
+-- writes additional fields that the original schema omitted.
+alter table public.features add column if not exists text text default '';
+alter table public.features add column if not exists handwriting jsonb;
+alter table public.features add column if not exists hashes jsonb default '[]'::jsonb;
+alter table public.pairs add column if not exists studentA text;
+alter table public.pairs add column if not exists studentB text;
+alter table public.pairs add column if not exists versions text;
+alter table public.pairs add column if not exists reasons text[] default '{}';
+alter table public.pairs add column if not exists duplicate double precision;
+alter table public.pairs add column if not exists copied double precision;
+alter table public.pairs add column if not exists vocabulary double precision;
+alter table public.pairs add column if not exists handwriting double precision;
+alter table public.pairs add column if not exists foundAt text;
+
+-- The browser authenticates through Node, never directly against these
+-- tables. Restrict credentials, student records and assignment data.
+do $$
+declare t text;
+begin
+  foreach t in array array['users','years','classes','subjects','assignments','submissions','files','features','extensions','notifications','pairs','reminders','_logins']
+  loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on table public.%I from public, anon, authenticated', t);
+    execute format('grant select, insert, update, delete on table public.%I to service_role', t);
+  end loop;
+end $$;
+notify pgrst, 'reload schema';

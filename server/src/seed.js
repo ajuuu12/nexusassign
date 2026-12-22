@@ -11,7 +11,17 @@ const HOUR = 3600000, DAY = 24 * HOUR;
 export const DEMO_PASSWORD = 'demo1234';
 
 export async function bootstrap() {
-  if ((await db.list('users', { role: 'admin' })).length) return;
+  const admins = await db.list('users', { role: 'admin' });
+  if (admins.length) {
+    // Repair just a configured admin whose first Supabase bootstrap wrote
+    // the profile but failed before creating a login. Never reset a password.
+    const admin = admins.find(u => u.email === config.adminEmail.toLowerCase());
+    if (admin && db.hasLogin && !(await db.hasLogin(admin.id))) {
+      if (config.adminPassword.length < 8) throw new Error('Configured administrator is missing a login. Set ADMIN_PASSWORD to repair it.');
+      await db.createLogin(admin.id, admin.email, config.adminPassword);
+    }
+    return;
+  }
   if (config.adminEmail) {
     if (config.adminPassword.length < 8) throw new Error('Set ADMIN_PASSWORD (at least 8 characters) together with ADMIN_EMAIL.');
     const a = await db.insert('users', { name: 'Administrator', email: config.adminEmail.toLowerCase(), role: 'admin', active: true, sessionV: 0 });

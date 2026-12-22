@@ -4,7 +4,7 @@ AI-powered assignment management for colleges. Flutter Web front end, Node.js ba
 
 ## Run it
 
-You need Node.js 20 or newer. Flutter is only needed if you change the interface.
+You need Node.js 22 or newer. Flutter is only needed if you change the interface.
 
     cd server
     npm install
@@ -28,6 +28,38 @@ Open http://localhost:8080. Demo accounts (password `demo1234`):
 4. Serve it over HTTPS, through your host or a reverse proxy.
 
 Local storage keeps everything in `server/data`; back that folder up. Run one server process per data folder.
+
+## Vercel + Supabase deployment
+
+Use the repository root as the Vercel Root Directory, Framework Preset Other,
+and Node.js 22. The committed Flutter build is in `public/`; the single
+`api/nexus.js` function handles the existing `/api/*` paths. Vercel runs
+`npm run vercel-build` to verify the artifacts. No Flutter install is needed
+for a deployment of the committed UI.
+
+In the existing NexusAssign Supabase project, run `server/supabase_schema.sql`
+in the SQL editor (idempotent; adds missing analysis columns and restricts
+all app tables to the server role). Keep the uploads bucket private. Do not run
+this schema in an unrelated project. The Node driver translates the schema's
+lowercase SQL identifiers to the app's camelCase properties.
+
+Configure these Vercel **server-side** environment variables for the intended
+environment (Production or Preview) and redeploy:
+- `DATA_DRIVER=supabase`
+- `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` (secret), `SUPABASE_BUCKET=uploads`
+- `SESSION_SECRET` (stable, randomly generated, at least 32 characters)
+- `DEMO_DATA=false` for real data; never seed publicly known demo passwords into a real college
+- `ADMIN_EMAIL`, `ADMIN_PASSWORD` for first-time setup using a strong unique password. Existing admin logins are not reset.
+
+Verify `/api/health` and `/api/config` return JSON HTTP 200, then open the
+homepage or `/login`. A Vercel platform 404 indicates a missing route or
+incorrect deployment root; a JSON 503 means the function is present but
+couldn't initialize (inspect the Vercel function logs to identify missing
+environment settings or schema). The app does not fall back to ephemeral
+local storage or generate temporary signing secrets on Vercel.
+
+The serverless platform is not an always-on worker; periodic reminders and
+large file analysis jobs require a persistent worker or scheduled setup.
 
 ## Switch to Firebase
 
