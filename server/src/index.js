@@ -1,10 +1,28 @@
+// NexusAssign server entry point
+// Works both locally (npm start) and on Vercel (serverless via api/index.js)
 import { config } from './config.js';
 import { openStore } from './store/index.js';
 import { createApp } from './app.js';
-import { startReminders } from './services/reminders.js';
 import { bootstrap } from './seed.js';
 
-await openStore();
-await bootstrap();
-startReminders();
-createApp().listen(config.port, '0.0.0.0', () => console.log(`NexusAssign is running at http://localhost:${config.port} (${config.driver} storage)`));
+let expressApp = null;
+let initialized = false;
+
+export async function init() {
+  if (initialized) return expressApp;
+  await openStore();
+  await bootstrap();
+  // Reminders are skipped on serverless (no persistent setInterval between invocations)
+  expressApp = createApp();
+  initialized = true;
+  return expressApp;
+}
+
+// Local dev only: when run directly with `node src/index.js`, start listening
+if (process.env.VERCEL !== '1') {
+  init().then((app) =>
+    app.listen(config.port, '0.0.0.0', () =>
+      console.log(`NexusAssign running at http://localhost:${config.port} (${config.driver} storage)`)
+    )
+  );
+}
