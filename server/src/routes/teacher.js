@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import archiver from 'archiver';
+import crypto from 'node:crypto';
 import { db } from '../store/index.js';
-import { h, fail, str, num, date, csv } from '../http.js';
+import { h, fail, str, num, date, csv, email, password } from '../http.js';
 import { by, byId, teaches, teacherClass, teacherAssignment, deleteAssignment } from './access.js';
 import { receive, saveFiles, deleteFiles, TYPES } from '../services/files.js';
 import { lateness, finalMarks, dueFor } from '../services/lateness.js';
@@ -64,10 +65,56 @@ r.get('/classes/:id', h(async (req) => {
     db.list('users', { role: 'student', classId: c.id }), db.list('subjects', { classId: c.id }), myAssignments(req.user, { classId: c.id }), db.list('submissions')]);
   const mine = new Set(assignments.map((a) => a.id));
   return {
-    ...c, yearName: (await db.get('years', c.yearId))?.name || '', assignments,
+    ...c, yearName: (await db.get('years', c.yearId))?.name || '', canAddStudents: !!(await db.get('years', c.yearId))?.active, assignments,
     subjects: subjects.filter((s) => s.teacherId === req.user.id).sort(by('name')).map((s) => ({ ...s, assignments: assignments.filter((a) => a.subjectId === s.id).length })),
     students: students.filter((s) => s.active).sort(by('rollNo')).map((s) => ({ id: s.id, name: s.name, rollNo: s.rollNo, email: s.email, submitted: submissions.filter((x) => x.studentId === s.id && mine.has(x.assignmentId)).length, total: assignments.length })),
   };
+}));
+// Teachers can enroll new students only in their own active classes.
+r.post('/classes/:id/students', h(async (req) => {
+  const cls = await teacherClass(req.user, req.params.id);
+  const year = await db.get('years', cls.yearId);
+  if (!year?.active) throw fail(409, 'Students can only be added to a class in the active academic year.');
+  const name = str(req.body?.name, 'Full name', { max: 80 });
+  const mail = email(req.body?.email);
+  const rollNo = str(req.body?.rollNo, 'Roll number', { max: 30 }).toUpperCase();
+  const existing = await db.list('users');
+  if (existing.some(u => u.email?.toLowerCase() === mail)) throw fail(409, 'This email already has an account. Ask an administrator to move the student if needed.');
+  if (existing.some(u => u.role === 'student' && u.rollNo?.toUpperCase() === rollNo)) throw fail(409, 'This roll number is already in use.');
+  const pass = req.body?.password ? password(req.body.password) : 'Nx-' + crypto.randomBytes(12).toString('base64url');
+  // Do not accept a client-controlled role, class, or account ID.
+  const u = await db.insert('users', { name, email: mail, rollNo, classId: cls.id, role: 'student', active: true, sessionV: 0, createdAt: new Date().toISOString() });
+  try {
+    await db.createLogin(u.id, u.email, pass);
+  } catch (err) {
+    await db.remove('users', u.id);
+    if (['auth/email-already-exists', 'email_exists', 'user_already_exists'].includes(err.code)) throw fail(409, 'This email already has a login. Ask an administrator to link it.');
+    throw err;
+  }
+  return { id: u.id, name: u.name, email: u.email, rollNo: u.rollNo, classId: cls.id, password: pass };
+}));
+async function classStudent(user, classId, studentId) {
+  const cls = await teacherClass(user, classId);
+  if (!(await db.get('years', cls.yearId))?.active) throw fail(409, 'This academic year is no longer active.');
+  const student = await db.get('users', studentId);
+  if (!student || student.role !== 'student' || student.classId !== cls.id) throw fail(404, 'Student not found in this class.');
+  return student;
+}
+r.put('/classes/:id/students/:studentId', h(async req => {
+  const student = await classStudent(req.user, req.params.id, req.params.studentId);
+  const name = str(req.body?.name, 'Full name', { max: 80 });
+  const rollNo = str(req.body?.rollNo, 'Roll number', { max: 30 }).toUpperCase();
+  if ((await db.list('users', { role: 'student' })).some(u => u.id !== student.id && u.rollNo?.toUpperCase() === rollNo)) throw fail(409, 'This roll number is already in use.');
+  await db.update('users', student.id, { name, rollNo });
+  return { ok: true };
+}));
+r.delete('/classes/:id/students/:studentId', h(async req => {
+  const student = await classStudent(req.user, req.params.id, req.params.studentId);
+  if ((await db.list('submissions', { studentId: student.id })).length || (await db.list('extensions', { studentId: student.id })).length)
+    throw fail(409, 'This student has academic records. Ask your administrator to move them without losing their work.');
+  // Remove enrollment only, never delete the student's account.
+  await db.update('users', student.id, { classId: null, sessionV: (student.sessionV || 0) + 1 });
+  return { ok: true };
 }));
 async function saveSubject(req, id) {
   const cls = await teacherClass(req.user, req.body.classId);

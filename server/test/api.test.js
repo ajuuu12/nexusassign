@@ -89,6 +89,31 @@ test('admin manages years, classes, subjects and people, with guards', async () 
   for (const u of [asha, (await mod.store.db.list('users', { email: 'ravi@nexus.edu' }))[0]]) assert.equal((await call('admin', 'DELETE', `/admin/users/${u.id}`)).status, 200);
 });
 
+test('teachers enroll students only in their own active classes', async () => {
+  const classes = (await call('t', 'GET', '/teacher/classes')).list;
+  const cls = classes[0];
+  const body = { name:'QA Student', email:'enrolled@example.test', rollNo:'QA-2026', role:'admin', classId:'other-class' };
+  assert.equal((await call('t2','POST',`/teacher/classes/${cls.id}/students`,body)).status,404);
+  assert.equal((await call('s','POST',`/teacher/classes/${cls.id}/students`,body)).status,403);
+  const made = await call('t','POST',`/teacher/classes/${cls.id}/students`,body);
+  assert.equal(made.status,200); assert.equal(made.classId,cls.id); assert.ok(made.password.length>=12);
+  const account = await login('enrolled',body.email,made.password);
+  assert.equal(account.status,200); assert.equal(account.user.role,'student');
+  assert.equal((await call('enrolled','GET','/teacher/assignments')).status,403);
+  const roster = (await call('t','GET',`/teacher/classes/${cls.id}`)).students;
+  assert.ok(roster.some(s=>s.id===made.id&&s.rollNo==='QA-2026'));
+  assert.equal((await call('t','POST',`/teacher/classes/${cls.id}/students`,{...body,email:'different@example.test'})).status,409);
+  assert.equal((await call('t','POST',`/teacher/classes/${cls.id}/students`,{...body,rollNo:'different'})).status,409);
+  assert.equal((await call('t2','PUT',`/teacher/classes/${cls.id}/students/${made.id}`,{name:'No',rollNo:'NO'})).status,404);
+  assert.equal((await call('t','PUT',`/teacher/classes/${cls.id}/students/${made.id}`,{name:'New Name',rollNo:'QA-2027',role:'admin',email:'different@example.test'})).status,200);
+  const profile = await mod.store.db.get('users',made.id);
+  assert.equal(profile.name,'New Name'); assert.equal(profile.email,body.email); assert.equal(profile.role,'student');
+  assert.equal((await call('t','DELETE',`/teacher/classes/${cls.id}/students/${made.id}`)).status,200);
+  assert.equal((await mod.store.db.get('users',made.id)).classId,null);
+  assert.ok((await mod.store.db.get('users',made.id)).active);
+  await call('admin','DELETE',`/admin/users/${made.id}`); // synthetic account only
+});
+
 test('demo analysis flags the copied essay and the shared handwriting, and nothing else', async () => {
   const pairs = (await call('t', 'GET', '/teacher/pairs')).list;
   const seen = pairs.map((p) => [[p.a.name, p.b.name].sort().join('+'), p.reasons.join()]).sort();
@@ -143,6 +168,15 @@ test('full assignment life cycle', async () => {
   await mod.store.db.update('assignments', id, { dueAt: ago(28 * H) });
   const row = (await call('t', 'GET', `/teacher/assignments/${id}`)).roster.find((x) => x.name === 'Simran Kaur');
   assert.deepEqual([row.timing, row.daysLate, row.penaltyPct], ['late', 2, 20]);
+  const submittedFile = row.submission.files[0];
+  assert.ok(submittedFile.id);
+  const teacherLink = await call('t','POST',`/files/${submittedFile.id}/link`,{inline:true});
+  assert.equal(teacherLink.status,200);
+  const opened = await fetch(base.replace('/api','')+teacherLink.url);
+  assert.equal(opened.status,200); assert.ok((await opened.arrayBuffer()).byteLength>0);
+  assert.equal((await call('t2','POST',`/files/${submittedFile.id}/link`,{inline:true})).status,404);
+  assert.equal((await call('other','POST',`/files/${submittedFile.id}/link`,{inline:true})).status,404);
+
   const own = (await call('t', 'GET', `/teacher/assignments/${id}`)).roster.find((x) => x.name === 'Harpreet Singh');
   assert.equal(own.timing, 'on_time'); // protected by the extension
   // grade

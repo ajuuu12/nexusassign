@@ -47,6 +47,7 @@ export const config = {
   firebase: { projectId: e.FIREBASE_PROJECT_ID, bucket: e.FIREBASE_STORAGE_BUCKET, apiKey: e.FIREBASE_WEB_API_KEY },
   supabase: { url: supabaseUrl, serviceKey: supabaseServiceKey, publishableKey: e.SUPABASE_PUBLISHABLE_KEY || e.SUPABASE_ANON_KEY, bucket: e.SUPABASE_BUCKET || 'uploads' },
   maxFileMb: Number(e.MAX_FILE_MB || 20),
+  maxUploadMb: e.VERCEL === '1' ? 4 : null,
 };
 
 /** Reject ephemeral storage and unsigned sessions before any database writes. */

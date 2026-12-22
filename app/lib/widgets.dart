@@ -55,7 +55,8 @@ class PageBody extends StatelessWidget {
   final double maxWidth;
   @override
   Widget build(BuildContext context) {
-    final pad = isCompact(context) ? 16.0 : 36.0;
+    final width = MediaQuery.sizeOf(context).width;
+    final pad = width < 420 ? 12.0 : isCompact(context) ? 16.0 : 36.0;
     return Scrollbar(
       child: SingleChildScrollView(
         primary: true,
@@ -68,12 +69,12 @@ class PageBody extends StatelessWidget {
               if (above != null) Align(alignment: Alignment.centerLeft, child: above),
               Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 24, runSpacing: 14, children: [
                 Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  Semantics(header: true, child: Text(title, style: Theme.of(context).textTheme.headlineSmall)),
+                  Semantics(header: true, child: Text(title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontSize: width < 420 ? 24 : 28))),
                   if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(subtitle!, style: const TextStyle(color: C.muted))),
                 ]),
                 if (actions.isNotEmpty) Wrap(spacing: 10, runSpacing: 10, children: actions),
               ]),
-              const SizedBox(height: 22),
+              SizedBox(height: width < 420 ? 16 : 22),
               ...children,
             ]),
           ),
@@ -110,7 +111,7 @@ class Panel extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(20, 16, 12, 0),
                 child: Row(children: [Expanded(child: Semantics(header: true, child: Text(title!, style: Theme.of(context).textTheme.titleMedium))), ?trailing]),
               ),
-            Padding(padding: padding, child: child),
+            Padding(padding: padding == const EdgeInsets.all(20) && MediaQuery.sizeOf(context).width < 480 ? const EdgeInsets.all(14) : padding, child: child),
           ]),
         ),
       );
@@ -199,7 +200,8 @@ class DataList extends StatelessWidget {
   final List<RowItem> rows;
   @override
   Widget build(BuildContext context) {
-    final compact = isCompact(context), hasMenu = rows.any((r) => r.menu != null);
+    return LayoutBuilder(builder: (context, constraints) {
+    final compact = isCompact(context) || constraints.maxWidth < 720, hasMenu = rows.any((r) => r.menu != null);
     const head = TextStyle(color: C.muted, fontSize: 13, fontWeight: FontWeight.w500);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!compact)
@@ -216,19 +218,29 @@ class DataList extends StatelessWidget {
           onTap: r.onTap,
           child: Container(
             decoration: BoxDecoration(border: i == 0 && compact ? null : const Border(top: BorderSide(color: C.line))),
-            padding: EdgeInsets.fromLTRB(20, 14, compact ? 8 : 20, 14),
+            padding: EdgeInsets.fromLTRB(compact ? 12 : 20, 14, compact ? 12 : 20, 14),
             child: compact
                 ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         r.cells.first,
                         const SizedBox(height: 8),
-                        Wrap(spacing: 20, runSpacing: 8, children: [
-                          for (var k = 1; k < cols.length; k++) Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(cols[k].label, style: head.copyWith(fontSize: 12)), r.cells[k]]),
-                        ]),
+                        LayoutBuilder(builder: (context, inner) {
+                          const spacing = 12.0;
+                          final cellWidth = inner.maxWidth >= 220 ? (inner.maxWidth - spacing) / 2 : inner.maxWidth;
+                          return Wrap(spacing: spacing, runSpacing: 10, children: [
+                            for (var k = 1; k < cols.length; k++) SizedBox(
+                              width: cols[k].label.isEmpty || cols[k].label == 'Action' ? inner.maxWidth : cellWidth,
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                if (cols[k].label.isNotEmpty && cols[k].label != 'Action') Text(cols[k].label, style: head.copyWith(fontSize: 12)),
+                                r.cells[k],
+                              ]),
+                            ),
+                          ]);
+                        }),
                       ]),
                     ),
-                    if (r.menu != null) r.menu! else if (r.onTap != null) const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.chevron_right, color: C.muted)),
+                    if (r.menu != null) r.menu! else if (r.onTap != null && !cols.any((c) => c.label == 'Action')) const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.chevron_right, color: C.muted)),
                   ])
                 : Row(children: [
                     for (var k = 0; k < cols.length; k++) Expanded(flex: cols[k].flex, child: Padding(padding: const EdgeInsets.only(right: 12), child: Align(alignment: Alignment.centerLeft, child: r.cells[k]))),
@@ -237,6 +249,7 @@ class DataList extends StatelessWidget {
           ),
         ),
     ]);
+    });
   }
 }
 
@@ -460,20 +473,29 @@ class FileRow extends StatelessWidget {
   final VoidCallback? onRemove;
   @override
   Widget build(BuildContext context) {
-    final ext = '${file['ext']}', canView = file['id'] != null && (ext == 'pdf' || imageTypes.contains(ext));
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: C.line)),
-      child: Row(children: [
-        Container(width: 42, alignment: Alignment.center, padding: const EdgeInsets.symmetric(vertical: 4), decoration: BoxDecoration(color: C.soft, borderRadius: BorderRadius.circular(4)), child: Text(ext.toUpperCase(), style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: C.muted))),
-        const SizedBox(width: 12),
-        Expanded(child: Two('${file['name']}', fileSize(file['size'] ?? 0))),
-        if (canView) IconButton(tooltip: 'Open ${file['name']} in a new tab', icon: const Icon(Icons.open_in_new, size: 19), onPressed: () => _try(context, () => api.open(file))),
-        if (file['id'] != null && onRemove == null) IconButton(tooltip: 'Download ${file['name']}', icon: const Icon(Icons.download_outlined, size: 20), onPressed: () => _try(context, () => api.download(file))),
-        if (onRemove != null) IconButton(tooltip: 'Remove ${file['name']}', icon: const Icon(Icons.close, size: 19), onPressed: onRemove),
-      ]),
-    );
+    final ext = '${file['ext']}', canView = file['id'] != null && ({'pdf', 'txt', 'md', 'csv'}.contains(ext) || imageTypes.contains(ext));
+    final name = '${file['name']}';
+    final info = Row(children: [
+      Container(width: 38, alignment: Alignment.center, padding: const EdgeInsets.symmetric(vertical: 5), decoration: BoxDecoration(color: C.soft, borderRadius: BorderRadius.circular(4)), child: Text(ext.toUpperCase(), style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: C.muted))),
+      const SizedBox(width: 10),
+      Expanded(child: Two(name, fileSize(file['size'] ?? 0))),
+    ]);
+    return LayoutBuilder(builder: (context, constraints) {
+      final mobile = constraints.maxWidth < 420;
+      final actions = [
+        if (canView) TextButton.icon(onPressed: () => _try(context, () => api.open(file)), icon: const Icon(Icons.open_in_new, size: 18), label: const Text('Open')),
+        if (file['id'] != null && onRemove == null) TextButton.icon(onPressed: () => _try(context, () => api.download(file)), icon: const Icon(Icons.download_outlined, size: 18), label: const Text('Download')),
+        if (onRemove != null) IconButton(tooltip: 'Remove $name', icon: const Icon(Icons.close, size: 19), onPressed: onRemove),
+      ];
+      return Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: C.line)),
+        child: mobile
+          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [info, if (actions.isNotEmpty) Wrap(alignment: WrapAlignment.end, children: actions)])
+          : Row(children: [Expanded(child: info), ...actions]),
+      );
+    });
   }
 
   Future<void> _try(BuildContext c, Future<void> Function() f) async { try { await f(); } catch (e) { if (c.mounted) toast(c, errorText(e)); } }
@@ -510,7 +532,7 @@ class _PictureState extends State<Picture> {
 class _NoPreview extends StatelessWidget {
   const _NoPreview();
   @override
-  Widget build(BuildContext context) => Container(color: C.soft, height: 100, alignment: Alignment.center, child: const Text('Preview not available. Open or download the file instead.'));
+  Widget build(BuildContext context) => Container(color: C.soft, height: 100, alignment: Alignment.center, child: const Padding(padding: EdgeInsets.all(12), child: Text('Preview not available. Open or download the file instead.', textAlign: TextAlign.center)));
 }
 
 /// Choose files, check size and type straight away, and list them.
@@ -523,8 +545,10 @@ class FilePickerBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final limit = (session.config['maxFileMb'] ?? 20) as num;
+    final totalLimit = session.config['maxUploadMb'] as num?;
     final allowed = types.isEmpty ? List<String>.from(session.config['types'] ?? []) : types;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (totalLimit != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('Up to $totalLimit MB total per upload.', style: const TextStyle(color: C.muted))),
       for (final f in files) FileRow({'name': f.name, 'ext': f.ext, 'size': f.bytes.length}, onRemove: () => onChanged([...files]..remove(f))),
       Align(
         alignment: Alignment.centerLeft,

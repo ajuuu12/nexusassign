@@ -58,3 +58,21 @@ void saveText(String name, String text) {
   openUrl(url, downloadAs: name);
   Timer(const Duration(seconds: 10), () => web.URL.revokeObjectURL(url));
 }
+
+/// Reserve a browser tab synchronously from the user's click. Signed links
+/// arrive asynchronously and mobile browsers otherwise block the preview.
+Future<void> openProtectedUrl(Future<String> Function() resolve) async {
+  final preview = web.window.open('about:blank', '_blank');
+  if (preview != null) preview.opener = null;
+  try {
+    final url = await resolve();
+    if (preview != null && !preview.closed) {
+      preview.location.replace(url);
+    } else {
+      web.window.location.assign(url);
+    }
+  } catch (_) {
+    preview?.close();
+    rethrow;
+  }
+}
