@@ -12,6 +12,8 @@ const HOUR = 3600000, DAY = 24 * HOUR;
 export const DEMO_PASSWORD = 'demo1234';
 
 export async function bootstrap() {
+  // Native Supabase Auth accounts are provisioned in Supabase, not on a cold start.
+  if (db.name === 'supabase') { await db.verifyNativeSchema(); return; }
   if (await ensureAdmin(db, config)) return;
   await demo();
   console.log(`Created the demo college. Demo password: ${DEMO_PASSWORD}`);

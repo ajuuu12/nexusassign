@@ -2,43 +2,44 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SupabaseStore, fromDbRow, toDbRow } from '../src/store/supabase.js';
 
-test('SQL column names map to the app without changing JSON values', () => {
-  const doc = { id:'x', classId:'class', sessionV:2, teacherIds:['t'],
-    files:[{ ownerId:'s' }], analysis:{ foundAt:'date' } };
-  assert.deepEqual(toDbRow(doc),{ id:'x', classid:'class', sessionv:2, teacherids:['t'],
-    files:[{ ownerId:'s' }], analysis:{ foundAt:'date' } });
+const account = { id:'person-1', authId:'auth-1', email:'person@example.test', active:true };
+test('SQL columns map correctly without altering nested JSON', () => {
+  const doc={id:'x',classId:'class',sessionV:2,authId:'a',teacherIds:['t'],files:[{ownerId:'s'}]};
   assert.deepEqual(fromDbRow(toDbRow(doc)),doc);
+  assert.equal(toDbRow(doc).authid,'a');
 });
-
-test('real scrypt password hashes verify and duplicate creation never resets passwords', async () => {
-  const db = new SupabaseStore();
-  const rows = new Map();
-  db.sb = { from(table) {
-    assert.equal(table,'_logins');
-    return {
-      upsert(row, options) {
-        if (!options?.ignoreDuplicates || !rows.has(row.uid)) rows.set(row.uid, row);
-        return Promise.resolve({error:null});
-      },
-      select() { return {eq(key, uid) { assert.equal(key,'uid'); return {maybeSingle:async () => ({data:rows.get(uid)||null,error:null})}; }}; },
-      delete() {return {eq:async (_, uid) => {rows.delete(uid); return {error:null}; }};}
-    };
-  }};
-  const account = {id:'admin'};
-  await db.createLogin(account.id,'admin@example.test','test-first-password');
-  assert.ok(/^[a-f0-9]{128}$/.test(rows.get(account.id).hash));
-  assert.equal(await db.verifyLogin(account,'test-first-password'),true);
-  assert.equal(await db.verifyLogin(account,'wrong-password'),false);
-  assert.equal(await db.verifyLogin(null,'wrong-password'),false);
-  await db.createLogin(account.id,'admin@example.test','other-password');
-  assert.equal(await db.verifyLogin(account,'test-first-password'),true);
-  await db.setPassword(account.id,'other-password');
-  assert.equal(await db.verifyLogin(account,'test-first-password'),false);
-  assert.equal(await db.verifyLogin(account,'other-password'),true);
+test('native sign-in validates the matching confirmed Auth account, never a legacy password', async () => {
+  const db=new SupabaseStore();
+  let result={data:{user:{id:'auth-1',email_confirmed_at:'2026-01-01'}},error:null};
+  let calls=0;
+  db.createAuthClient=()=>({auth:{signInWithPassword:async input=>{calls++; assert.equal(input.email,account.email);return result;}}});
+  assert.equal(await db.verifyLogin(account,'synthetic-test-password'),true);
+  result={data:{user:{id:'other',email_confirmed_at:'2026-01-01'}},error:null};
+  assert.equal(await db.verifyLogin(account,'synthetic-test-password'),false);
+  result={data:null,error:{code:'invalid_credentials'}};
+  assert.equal(await db.verifyLogin(account,'synthetic-test-password'),false);
+  assert.equal(await db.verifyLogin({...account,authId:null},'synthetic-test-password'),false);
+  assert.equal(calls,3);
+  result={data:null,error:new Error('network failure')};
+  await assert.rejects(db.verifyLogin(account,'synthetic-test-password'),/network failure/);
 });
-
-test('Supabase query errors are not reported as successful writes', async () => {
-  const db = new SupabaseStore();
-  db.sb = {from(){return {upsert:async () => ({error:new Error('bad schema')})};}};
-  await assert.rejects(db.setPassword('test','password123'),/bad schema/);
+test('creating a native account binds Auth ID to the existing profile and does not overwrite a linked user', async () => {
+  const db=new SupabaseStore(); let profile={...account,authId:null}; const created=[]; const removed=[];
+  db.get=async()=>profile; db.update=async(_c,_id,patch)=>Object.assign(profile,patch);
+  db.sb={auth:{admin:{createUser:async attrs=>{created.push(attrs);return {data:{user:{id:'auth-1'}},error:null}},deleteUser:async id=>{removed.push(id);return {error:null}}}}};
+  await db.createLogin(account.id,account.email,'synthetic-pass-123');
+  await db.createLogin(account.id,account.email,'different');
+  assert.equal(created.length,1);assert.equal(profile.authId,'auth-1');assert.equal(created[0].email_confirm,true);
+  profile={...account,authId:null};db.update=async()=>{throw Error('link failed')};
+  await assert.rejects(db.createLogin(account.id,account.email,'synthetic-pass-123'),/link failed/);
+  assert.deepEqual(removed,['auth-1']);
+});
+test('native password and email changes use admin API, not application password storage',async()=>{
+  const db=new SupabaseStore();db.get=async()=>account;const calls=[];
+  db.sb={auth:{admin:{updateUserById:async(id,patch)=>{calls.push([id,patch]);return {error:null}},deleteUser:async()=>({error:null}),getUserById:async()=>({data:{user:{id:'auth-1'}},error:null})}}};
+  await db.setPassword(account.id,'synthetic-new-password');
+  await db.updateLoginEmail(account.id,'new@example.test');
+  assert.equal(calls[0][0],'auth-1');assert.equal(calls[1][1].email,'new@example.test');
+  assert.equal(await db.verifySession(account,{authId:'auth-1'}),true);
+  assert.equal(await db.verifySession(account,{authId:'wrong'}),false);
 });

@@ -46,10 +46,27 @@ environment (Production or Preview) and redeploy:
 - `SUPABASE_BUCKET` defaults to the private `uploads` bucket.
 - Optional `SESSION_SECRET` (stable random value, at least 32 characters) preserves sessions across Supabase key rotation. If omitted or shorter than 32 characters, Vercel derives a separate strong signing key from the server-only Supabase credential (a short value is used only as derivation context); rotating that credential or changing the context signs users out.
 - `DEMO_DATA=false` for real data; never seed publicly known demo passwords into a real college
-- `ADMIN_EMAIL`, `ADMIN_PASSWORD` for first-time setup using a real email address and a unique password of 12–100 characters. Environment values are not literal variable names. Only the legacy invalid account `admin_email` is repaired once, on a production deployment, after re-running the SQL schema. Valid existing admin logins are never reset.
+- `SUPABASE_PUBLISHABLE_KEY` (recommended) for server-side password verification; the service key is used only for privileged backend operations.
+- No `ADMIN_EMAIL` or `ADMIN_PASSWORD` is needed on Vercel. Supabase Auth owns passwords; the original UI, roles, assignment data and private uploads are unchanged.
+
+### First administrator / migrating from the old login
+
+Run `server/supabase_native_auth.sql` on the existing project's SQL editor (included in the full schema for new installs). In Supabase **Authentication → Users**, create or confirm the actual school administrator's account using a unique password, then link the confirmed Auth user to the existing administrator profile. Run the following in the project's SQL editor, replacing the sample email. It only updates an unlinked single existing administrator:
+
+```sql
+update public.users p
+set authid=a.id, email=lower(a.email), sessionv=coalesce(p.sessionv,0)+1
+from auth.users a
+where p.role='admin' and p.active and p.authid is null
+  and (select count(*) from public.users where role='admin')=1
+  and lower(a.email)='administrator@example.com'
+  and a.email_confirmed_at is not null;
+```
+
+For a fresh install with no administrator profile, insert one using the verified Auth user ID as both the text profile ID and UUID authid. Only the database/project owner can grant the first administrator role. Existing staff/student profiles are preserved but need their native Auth accounts linked; new staff/student accounts and resets are handled from the administrator dashboard. `/api/health` reports `adminReady` after linkage, without exposing identities or secrets.
 
 Verify `/api/health` and `/api/config` return JSON HTTP 200, then open the
-homepage or `/login`. A Vercel platform 404 indicates a missing route or incorrect deployment root. If `/api/health` returns JSON 503, its fixed diagnostic code identifies missing configuration, invalid key, database/schema issues or missing administrator setup without exposing secrets. The app never falls back to ephemeral local storage or temporary signing keys on Vercel.
+homepage or `/login`. A Vercel platform 404 indicates a missing route or incorrect deployment root. If `/api/health` returns JSON 503, its fixed diagnostic code identifies missing configuration, invalid key, database or schema issues without exposing secrets. The app never falls back to ephemeral local storage or temporary signing keys on Vercel.
 
 The serverless platform is not an always-on worker; periodic reminders and
 large file analysis jobs require a persistent worker or scheduled setup.

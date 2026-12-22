@@ -7,16 +7,16 @@ import { TYPES } from '../services/files.js';
 
 const r = Router();
 const HOURS = 3600;
-const session = (u) => makeToken({ uid: u.id, v: u.sessionV || 0 }, 7 * 24 * HOURS);
+const session = (u) => makeToken({ uid: u.id, v: u.sessionV || 0, ...(u.authId ? { authId: u.authId } : {}) }, 7 * 24 * HOURS);
 
 export async function publicUser(u) {
   const cls = u.classId ? await db.get('classes', u.classId) : null;
   return { id: u.id, name: u.name, email: u.email, role: u.role, rollNo: u.rollNo || '', department: u.department || '', className: cls?.name || '', level: cls?.level || null };
 }
 
-r.get('/health', h(() => ({ status: 'ok' })));
+r.get('/health', h(async () => db.name === 'supabase' ? ({ status: 'ok', auth: 'supabase', adminReady: (await db.list('users', { role: 'admin' })).some(u => u.active && !!u.authId) }) : ({ status: 'ok' })));
 
-r.get('/config', h(() => ({ demo: config.demo && !config.adminEmail, maxFileMb: config.maxFileMb, driver: db.name, types: Object.keys(TYPES) })));
+r.get('/config', h(() => ({ demo: db.name !== 'supabase' && config.demo && !config.adminEmail, maxFileMb: config.maxFileMb, driver: db.name, types: Object.keys(TYPES) })));
 
 r.post('/auth/login', h(async (req) => {
   const mail = email(req.body?.email), pass = String(req.body?.password || '').slice(0, 200);

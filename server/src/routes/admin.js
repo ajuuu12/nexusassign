@@ -102,13 +102,13 @@ r.delete('/subjects/:id', h(async (req) => {
 
 // ---- People
 const roleOf = (v) => (['student', 'teacher'].includes(v) ? v : (() => { throw fail(400, 'Unknown role.'); })());
-const tempPassword = () => `Nx-${crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'k')}`;
+const tempPassword = () => `Nx-${crypto.randomBytes(12).toString('base64url').replace(/[-_]/g, 'k')}`;
 
 r.get('/users', h(async (req) => {
   const role = roleOf(req.query.role);
   const [users, classes, subjects] = await Promise.all([db.list('users', { role }), db.list('classes'), db.list('subjects')]);
   const c = byId(classes);
-  return users.sort(role === 'student' ? by('rollNo', 'name') : by('name')).map(({ sessionV, ...u }) => ({
+  return users.sort(role === 'student' ? by('rollNo', 'name') : by('name')).map(({ sessionV, authId, ...u }) => ({
     ...u, className: c.get(u.classId)?.name || '', level: c.get(u.classId)?.level || null,
     classes: classes.filter((x) => x.teacherIds?.includes(u.id)).length, subjects: subjects.filter((s) => s.teacherId === u.id).map((s) => s.name),
   }));
@@ -127,7 +127,7 @@ async function createUser(data, role, pass) {
   const u = await db.insert('users', { ...data, role, sessionV: 0, createdAt: new Date().toISOString() });
   try { await db.createLogin(u.id, u.email, pass); } catch (e) {
     await db.remove('users', u.id);
-    throw e.code === 'auth/email-already-exists' ? fail(409, `${u.email} already has a Firebase login.`) : e;
+    throw ['auth/email-already-exists', 'email_exists', 'user_already_exists'].includes(e.code) ? fail(409, 'This email already has a login. Contact the administrator.') : e;
   }
   return u;
 }

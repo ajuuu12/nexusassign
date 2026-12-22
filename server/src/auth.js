@@ -23,7 +23,7 @@ export const requireUser = h(async (req, res, next) => {
   const p = readToken((req.headers.authorization || '').replace(/^Bearer /, ''));
   const user = p?.uid && (await db.get('users', p.uid));
   // sessionV changes when a password is changed, which signs out other devices
-  if (!user || !user.active || (user.sessionV || 0) !== p.v) throw fail(401, 'Your session has ended. Please sign in again.');
+  if (!user || !user.active || (user.sessionV || 0) !== p.v || (db.verifySession && !(await db.verifySession(user, p)))) throw fail(401, 'Your session has ended. Please sign in again.');
   req.user = user;
   next();
 });

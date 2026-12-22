@@ -1,15 +1,13 @@
-// Supabase driver: PostgreSQL tables + Supabase Storage + self-managed password hashes.
+// Supabase driver: PostgreSQL tables + private Storage + native Supabase Auth.
 // Keeps the same store interface as local/firebase so the rest of the app needs no changes.
 import crypto from 'node:crypto';
-import { promisify } from 'node:util';
 import { createClient } from '@supabase/supabase-js';
 
-const scrypt = promisify(crypto.scrypt);
 
 // The project's SQL uses unquoted identifiers, folded to lowercase by
 // PostgreSQL. Translate only top-level row keys (JSON feature data is opaque).
 const fields = [
-  'sessionV', 'createdAt', 'rollNo', 'classId', 'startsOn', 'endsOn',
+  'authId', 'sessionV', 'createdAt', 'rollNo', 'classId', 'startsOn', 'endsOn',
   'teacherIds', 'yearId', 'teacherId', 'dueAt', 'maxMarks', 'graceHours',
   'acceptLate', 'penaltyPerDay', 'maxPenaltyPct', 'allowedTypes', 'subjectId',
   'assignmentId', 'studentId', 'submittedAt', 'gradedAt', 'ownerId',
@@ -25,13 +23,14 @@ export const fromDbRow = doc => doc == null ? null : Object.fromEntries(Object.e
 export class SupabaseStore {
   name = 'supabase';
 
-  static async open({ url, serviceKey, bucket }) {
+  static async open({ url, serviceKey, publishableKey, bucket }) {
     if (!url || !serviceKey || !bucket) {
       throw new Error('DATA_DRIVER=supabase needs SUPABASE_URL, SUPABASE_SERVICE_KEY and SUPABASE_BUCKET');
     }
     const sb = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
     const s = new SupabaseStore();
     s.sb = sb;
+    s.createAuthClient = () => createClient(url, publishableKey || serviceKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
     s.bucket = bucket;
     return s;
   }
@@ -89,44 +88,68 @@ export class SupabaseStore {
     if (error) throw error;
   }
 
-  // ---- logins (password hashes stored in a _logins table, keyed by users.id) ----
-  async passwordRow(uid, password) {
-    const salt = crypto.randomBytes(16).toString('hex');
-    const hash = (await scrypt(password, salt, 64)).toString('hex');
-    return { uid, salt, hash };
-  }
+  // ---- Supabase Auth. The application profile keeps its existing id and role.
+  // A fresh client per sign-in prevents the service-role client's database
+  // authorization from being overwritten by an end-user Auth session.
   async createLogin(uid, email, password) {
-    const { error } = await this.sb.from('_logins').upsert(await this.passwordRow(uid, password), { onConflict: 'uid', ignoreDuplicates: true });
-    if (error) throw error;
-  }
-  async repairPlaceholderAdmin(uid, email, password) {
-    const { salt, hash } = await this.passwordRow(uid, password);
-    const { data, error } = await this.sb.rpc('nexus_repair_placeholder_admin', {
-      target_id: uid, new_email: email, new_salt: salt, new_hash: hash,
+    const profile = await this.get('users', uid);
+    if (!profile) throw new Error('Account profile is missing.');
+    if (profile.authId) return;
+    const { data, error } = await this.sb.auth.admin.createUser({
+      email, password, email_confirm: true,
+      app_metadata: { nexusassign_profile_id: uid },
     });
     if (error) throw error;
-    return data === true;
+    const authId = data.user?.id;
+    if (!authId) throw new Error('Supabase did not create an account.');
+    try {
+      await this.update('users', uid, { authId });
+    } catch (err) {
+      // Do not leave an orphaned newly-created Auth account on failed linkage.
+      await this.sb.auth.admin.deleteUser(authId);
+      throw err;
+    }
   }
   async setPassword(uid, password) {
-    const { error } = await this.sb.from('_logins').upsert(await this.passwordRow(uid, password));
+    const user = await this.get('users', uid);
+    if (!user?.authId) throw new Error('Link this user to Supabase Auth first.');
+    const { error } = await this.sb.auth.admin.updateUserById(user.authId, { password });
     if (error) throw error;
   }
-  async getLogin(uid) {
-    if (!uid) return null;
-    const { data, error } = await this.sb.from('_logins').select('salt,hash').eq('uid', uid).maybeSingle();
+  async updateLoginEmail(uid, email) {
+    const user = await this.get('users', uid);
+    if (!user?.authId) throw new Error('Link this user to Supabase Auth first.');
+    const { error } = await this.sb.auth.admin.updateUserById(user.authId, { email, email_confirm: true });
     if (error) throw error;
-    return data;
   }
-  async hasLogin(uid) { return !!(await this.getLogin(uid)); }
-  async updateLoginEmail() {}
   async removeLogin(uid) {
-    const { error } = await this.sb.from('_logins').delete().eq('uid', uid);
-    if (error) throw error;
+    const user = await this.get('users', uid);
+    if (!user?.authId) return;
+    const { error } = await this.sb.auth.admin.deleteUser(user.authId);
+    if (error && error.code !== 'user_not_found') throw error;
   }
   async verifyLogin(user, password) {
-    const data = await this.getLogin(user?.id);
-    const hash = await scrypt(password, data?.salt || 'none', 64);
-    const expected = Buffer.from(data?.hash || '', 'hex');
-    return expected.length === hash.length && crypto.timingSafeEqual(hash, expected);
+    if (!user?.authId || !user.active) return false;
+    const auth = this.createAuthClient();
+    const { data, error } = await auth.auth.signInWithPassword({ email: user.email, password });
+    if (error) {
+      if (['invalid_credentials','email_not_confirmed','user_banned','user_not_found','validation_failed'].includes(error.code)) return false;
+      if (error.status === 429) throw Object.assign(new Error('Too many login attempts. Try again later.'), { status: 429, expose: true });
+      throw error;
+    }
+    return !!data.user?.id && data.user.id === user.authId && !!data.user.email_confirmed_at;
+  }
+  async verifyNativeSchema() {
+    const { error } = await this.sb.from('users').select('authid').limit(1);
+    if (error) throw error;
+  }
+  async verifySession(user, token) {
+    if (!user.authId || token.authId !== user.authId) return false;
+    // Authentication is native and profile/role/session revocation remain
+    // server-authoritative. No service credential reaches Flutter.
+    const { data, error } = await this.sb.auth.admin.getUserById(user.authId);
+    if (error?.code === 'user_not_found') return false;
+    if (error) throw error;
+    return data.user?.id === user.authId && (!data.user.banned_until || Date.parse(data.user.banned_until) <= Date.now());
   }
 }
