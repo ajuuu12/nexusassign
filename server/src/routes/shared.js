@@ -16,7 +16,7 @@ export async function publicUser(u) {
 
 r.get('/health', h(async () => db.name === 'supabase' ? ({ status: 'ok', auth: 'supabase', adminReady: (await db.list('users', { role: 'admin' })).some(u => u.active && !!u.authId) }) : ({ status: 'ok' })));
 
-r.get('/config', h(() => ({ demo: db.name !== 'supabase' && config.demo && !config.adminEmail, maxFileMb: config.maxFileMb, driver: db.name, types: Object.keys(TYPES) })));
+r.get('/config', h(() => ({ demo: db.name !== 'supabase' && config.demo && !config.adminEmail, maxFileMb: config.maxFileMb, maxUploadMb: config.maxUploadMb, driver: db.name, types: Object.keys(TYPES) })));
 
 r.post('/auth/login', h(async (req) => {
   const mail = email(req.body?.email), pass = String(req.body?.password || '').slice(0, 200);
@@ -75,7 +75,11 @@ async function canRead(user, f) {
 r.post('/files/:id/link', h(async (req) => {
   const f = await db.get('files', req.params.id);
   if (!f || !(await canRead(req.user, f))) throw fail(404, 'File not found.');
-  return { url: `/api/files/${f.id}?t=${makeToken({ file: f.id, inline: !!req.body?.inline }, 600)}`, name: f.name };
+  // Direct signed Storage access avoids Vercel's buffered-response limit.
+  // Access is still checked above; non-previewable formats are attachments.
+  const inline = !!req.body?.inline && /^(pdf|jpe?g|png|webp|txt|md|csv)$/.test(f.ext);
+  if (db.signedFileUrl) return { url: await db.signedFileUrl(f.id, { download: inline ? false : f.name }), name: f.name };
+  return { url: `/api/files/${f.id}?t=${makeToken({ file: f.id, inline }, 600)}`, name: f.name };
 }));
 
 export default r;

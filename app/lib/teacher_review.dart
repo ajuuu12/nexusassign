@@ -52,7 +52,7 @@ class _AssignmentPageState extends State<AssignmentPage> with SingleTickerProvid
 
   Widget _submissions(J a, Future<void> Function() reload) {
     final all = List<J>.from(a['roster']), waiting = all.where((r) => r['submission'] == null).length;
-    final filters = {'all': ('Everyone', all), 'grade': ('To grade', all.where((r) => r['state'] == 'submitted').toList()), 'late': ('Late', all.where((r) => r['submission'] != null && r['timing'] == 'late').toList()), 'none': ('Not submitted', all.where((r) => r['submission'] == null).toList())};
+    final filters = {'all': ('Everyone', all), 'submitted': ('Submitted', all.where((r) => r['submission'] != null).toList()), 'grade': ('To grade', all.where((r) => r['state'] == 'submitted').toList()), 'late': ('Late', all.where((r) => r['submission'] != null && r['timing'] == 'late').toList()), 'none': ('Not submitted', all.where((r) => r['submission'] == null).toList())};
     final shown = filters[only]!.$2;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Wrap(alignment: WrapAlignment.spaceBetween, spacing: 12, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -64,13 +64,17 @@ class _AssignmentPageState extends State<AssignmentPage> with SingleTickerProvid
         padding: EdgeInsets.zero,
         child: shown.isEmpty
             ? Notice(title: all.isEmpty ? 'No students in this class' : 'Nobody here', text: all.isEmpty ? 'Your administrator adds students to classes.' : 'No student matches this filter.')
-            : DataList(cols: const [Col('Student', flex: 4), Col('Status', flex: 2), Col('Submitted', flex: 4), Col('Marks', flex: 2)], rows: [
+            : DataList(cols: const [Col('Student', flex: 4), Col('Status', flex: 2), Col('Submitted', flex: 4), Col('Marks', flex: 2), Col('Action', flex: 3)], rows: [
                 for (final r in shown)
                   RowItem(onTap: r['submission'] == null ? null : () => context.go('/teacher/assignments/${a['id']}/student/${r['studentId']}'), [
                     Person(r['name'], r['rollNo']),
                     Wrap(spacing: 6, runSpacing: 4, children: [Tag(_state(r).$1, tone: _state(r).$2), if (r['flags'] > 0) const Tag('Similar', tone: Tone.amber)]),
                     r['submission'] == null ? Text(r['extended'] == true ? 'Extended to ${when(r['dueAt'])}' : 'Nothing yet', style: const TextStyle(color: C.muted)) : Two(when(r['submission']['submittedAt']), _timing(r)),
                     r['submission']?['marks'] == null ? const Text('Not graded', style: TextStyle(color: C.muted)) : Text('${mark(r['submission']['final'])} / ${mark(a['maxMarks'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    if (r['submission'] != null)
+                      TextButton(onPressed: () => context.go('/teacher/assignments/${a['id']}/student/${r['studentId']}'), child: const Text('View work'))
+                    else const Text('—', style: TextStyle(color: C.muted)),
+
                   ]),
               ]),
       ),
@@ -94,8 +98,11 @@ class GradePage extends StatefulWidget {
 class _GradePageState extends State<GradePage> {
   final marks = TextEditingController(), feedback = TextEditingController();
   bool waived = false;
-  int? loaded;
+  String? loaded;
   String? error;
+
+  @override
+  void dispose() { marks.dispose(); feedback.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) => Load<J>(
@@ -105,12 +112,14 @@ class _GradePageState extends State<GradePage> {
           final back = BackLink(a['title'], () => context.go('/teacher/assignments/${widget.id}'));
           if (i < 0) return PageBody(above: back, title: 'No submission', children: const [Panel(child: Notice(title: 'Nothing to grade', text: 'This student has not submitted anything yet.'))]);
           final r = done[i], s = r['submission'] as J, files = List<J>.from(s['files']), pics = files.where((f) => imageTypes.contains(f['ext'])).toList();
-          if (loaded != s['version']) { loaded = s['version']; marks.text = mark(s['marks']); feedback.text = s['feedback'] ?? ''; waived = s['waived'] == true; }
+          final identity = '${s['id']}:${s['version']}';
+          if (loaded != identity) { loaded = identity; marks.text = mark(s['marks']); feedback.text = s['feedback'] ?? ''; waived = s['waived'] == true; }
           final next = [...done.skip(i + 1), ...done.take(i)].where((x) => x['state'] == 'submitted').firstOrNull;
           final given = num.tryParse(marks.text), pct = r['penaltyPct'] as num, cut = waived ? 0 : pct;
           void open(String id) => context.go('/teacher/assignments/${widget.id}/student/$id');
           final work = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Panel(title: 'Submitted files', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Panel(title: 'Submitted files (${files.length})', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (files.isEmpty) const Text('No files were attached.'),
               for (final f in files) FileRow(f),
               if ('${s['comment']}'.isNotEmpty) Text('Comment: ${s['comment']}'),
               for (final p in pics) Padding(padding: const EdgeInsets.only(top: 12), child: Container(decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: C.line)), child: Picture(p, key: ValueKey(p['id'])))),

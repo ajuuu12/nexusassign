@@ -77,6 +77,12 @@ export class SupabaseStore {
     if (error) throw error;
   }
 
+  async signedFileUrl(id, { download = false } = {}) {
+    const { data, error } = await this.sb.storage.from(this.bucket).createSignedUrl('uploads/' + id, 600, { download });
+    if (error) throw error;
+    return data.signedUrl;
+  }
+
   async getFile(id) {
     const { data, error } = await this.sb.storage.from(this.bucket).download(`uploads/${id}`);
     if (error) throw error;

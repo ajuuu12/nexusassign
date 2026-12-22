@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'admin.dart' show fetchList;
 import 'api.dart';
@@ -38,7 +39,7 @@ class AssignmentTable extends StatelessWidget {
   final List<J> items;
   final bool showClass;
   @override
-  Widget build(BuildContext context) => DataList(cols: [const Col('Assignment', flex: 5), if (showClass) const Col('Class', flex: 3), const Col('Deadline', flex: 3), const Col('Submitted', flex: 2), const Col('Graded', flex: 2)], rows: [
+  Widget build(BuildContext context) => DataList(cols: [const Col('Assignment', flex: 5), if (showClass) const Col('Class', flex: 3), const Col('Deadline', flex: 3), const Col('Submitted', flex: 2), const Col('Graded', flex: 2), const Col('Action', flex: 3)], rows: [
         for (final a in items)
           RowItem(onTap: () => context.go('/teacher/assignments/${a['id']}'), [
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [DateTile(a['dueAt']), const SizedBox(width: 14), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -46,7 +47,7 @@ class AssignmentTable extends StatelessWidget {
               if (a['flags'] > 0 || a['requests'] > 0) Padding(padding: const EdgeInsets.only(top: 5), child: Wrap(spacing: 6, runSpacing: 4, children: [if (a['flags'] > 0) Tag(count(a['flags'], 'similar pair'), tone: Tone.red), if (a['requests'] > 0) Tag(count(a['requests'], 'request'), tone: Tone.amber)])),
             ]))]),
             if (showClass) Wrap(spacing: 8, runSpacing: 4, children: [Text('${a['className']}'), LevelTag(a['level'])]),
-            Two(when(a['dueAt']), relative(a['dueAt'])), Meter(a['submitted'], a['total']), Meter(a['graded'], a['submitted'], color: C.green),
+            Two(when(a['dueAt']), relative(a['dueAt'])), Meter(a['submitted'], a['total']), Meter(a['graded'], a['submitted'], color: C.green), TextButton(onPressed: () => context.go('/teacher/assignments/${a['id']}'), child: const Text('View submissions')),
           ]),
       ]);
 }
@@ -79,16 +80,16 @@ class TeacherClasses extends StatefulWidget {
 }
 
 class _TeacherClassesState extends State<TeacherClasses> {
-  int? level;
+  int level = 0;
   @override
   Widget build(BuildContext context) => Load<List<J>>(
         fetch: () => fetchList('/teacher/classes'),
         builder: (context, all, _) {
-          final now = level ?? (all.isEmpty ? 1 : all.first['level'] as int), shown = all.where((c) => c['level'] == now).toList();
+          final now = level, shown = all.where((c) => now == 0 || c['level'] == now).toList();
           return PageBody(title: 'Classes', subtitle: 'Your batches in the active academic year', children: [
-            LevelSwitch(value: now, counts: _levels(all), onChanged: (l) => setState(() => level = l)),
+            LevelSwitch(all: true, value: now, counts: _levels(all), onChanged: (l) => setState(() => level = l)),
             const SizedBox(height: 16),
-            if (shown.isEmpty) Panel(child: Notice(title: 'No ${levelName(now)} classes', text: 'Your administrator decides which classes you teach.')),
+            if (shown.isEmpty) Panel(child: Notice(title: now == 0 ? 'No assigned classes' : 'No ${levelName(now)} classes', text: 'Your administrator decides which classes you teach.')),
             for (final c in shown)
               Panel(
                 title: c['name'], trailing: TextButton(onPressed: () => context.go('/teacher/classes/${c['id']}'), child: const Text('Open class')),
@@ -103,9 +104,63 @@ class _TeacherClassesState extends State<TeacherClasses> {
       );
 }
 
-class TeacherClass extends StatelessWidget {
+class TeacherClass extends StatefulWidget {
   const TeacherClass(this.id, {super.key});
   final String id;
+  @override
+  State<TeacherClass> createState() => _TeacherClassState();
+}
+
+class _TeacherClassState extends State<TeacherClass> {
+  String get id => widget.id;
+  String studentQuery = '';
+
+  Future<void> addStudent(BuildContext context, J cls, Future<void> Function() reload) async {
+    final name = TextEditingController(), mail = TextEditingController(), roll = TextEditingController();
+    J? created;
+    try {
+      final ok = await showForm(context, title: 'Add student to ${cls['name']}', action: 'Add student', fields: (_) => [
+        const Text('The student is enrolled in this class and receives their own sign-in account.'),
+        Field('Full name', name, autofocus: true),
+        Field('Email address', mail, help: 'Used for sign-in.'),
+        Field('Roll number', roll),
+      ], submit: () async {
+        created = await api.post('/teacher/classes/$id/students', {'name':name.text, 'email':mail.text, 'rollNo':roll.text});
+      });
+      if (!ok || created == null || !context.mounted) return;
+      final r = created!;
+      await showDialog<void>(context: context, barrierDismissible: false, builder: (c) => AlertDialog(
+        title: const Text('Student added'),
+        content: SelectionArea(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Share these temporary sign-in details privately. They are shown only once.'),
+          const SizedBox(height: 14),
+          Two('${r['name']}', '${r['email']}\nPassword: ${r['password']}'),
+        ])),
+        actions: [
+          TextButton(onPressed: () async { await Clipboard.setData(ClipboardData(text: '${r['email']}\n${r['password']}')); if (c.mounted) toast(c, 'Copied.'); }, child: const Text('Copy details')),
+          FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Done')),
+        ],
+      ));
+      await reload();
+    } finally {
+      name.dispose(); mail.dispose(); roll.dispose();
+    }
+  }
+
+  Future<void> editStudent(BuildContext context, J student, Future<void> Function() reload) async {
+    final name = TextEditingController(text: student['name']), roll = TextEditingController(text: student['rollNo']);
+    try {
+      if (await showForm(context, title: 'Edit student', action: 'Save changes', fields: (_) => [
+        Field('Full name', name, autofocus: true),
+        Field('Roll number', roll),
+        Text('Sign-in email: ${student['email']}', style: const TextStyle(color: C.muted)),
+      ], submit: () async => api.put('/teacher/classes/$id/students/${student['id']}', {'name':name.text,'rollNo':roll.text}))) await reload();
+    } finally { name.dispose(); roll.dispose(); }
+  }
+
+  Future<void> removeStudent(BuildContext context, J student, Future<void> Function() reload) async {
+    if (await confirm(context, title: 'Remove ${student['name']} from this class?', text: 'Their sign-in account stays active. Students with submitted work or extension records must be moved by an administrator.', action: 'Remove from class', run: () => api.delete('/teacher/classes/$id/students/${student['id']}'))) await reload();
+  }
 
   Future<void> subject(BuildContext context, J? s, Future<void> Function() reload) async {
     final name = TextEditingController(text: s?['name']), code = TextEditingController(text: s?['code']);
@@ -120,7 +175,18 @@ class TeacherClass extends StatelessWidget {
         fetch: () async => await api.get('/teacher/classes/$id'),
         builder: (context, c, reload) {
           final subjects = List<J>.from(c['subjects']), students = List<J>.from(c['students']), work = List<J>.from(c['assignments']);
-          return PageBody(above: BackLink('Classes', () => context.go('/teacher/classes')), title: c['name'], subtitle: '${levelName(c['level'])}, ${c['yearName']}', children: [
+          final shown = students.where((s) => '${s['name']} ${s['email']} ${s['rollNo']}'.toLowerCase().contains(studentQuery)).toList();
+          return PageBody(above: BackLink('Classes', () => context.go('/teacher/classes')), title: c['name'], subtitle: '${levelName(c['level'])}, ${c['yearName']}', actions: [
+            if (c['canAddStudents'] == true) FilledButton.icon(onPressed: () => addStudent(context, c, reload), icon: const Icon(Icons.person_add_outlined), label: const Text('Add student')),
+          ], children: [
+            Panel(title: 'Students (${students.length})', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (students.isNotEmpty) ...[SearchBox(hint: 'Search name, roll or email', onChanged: (v) => setState(() => studentQuery = v.trim().toLowerCase())), const SizedBox(height: 12)],
+              if (shown.isEmpty) Notice(title: students.isEmpty ? 'No students yet' : 'No matching students', text: students.isEmpty ? 'Add students to this class to get started.' : 'Try another name or roll number.')
+              else DataList(cols: const [Col('Name', flex: 4), Col('Roll number', flex: 2), Col('Submitted', flex: 2)], rows: [
+                for (final s in shown) RowItem([Person(s['name'], s['email']), Text('${s['rollNo']}'), Text('${s['submitted']} of ${s['total']}')], menu: c['canAddStudents'] == true ? RowMenu({'Edit student': () => editStudent(context, s, reload), 'Remove from class': () => removeStudent(context, s, reload)}) : null),
+              ]),
+            ])),
+
             Panel(
               title: 'Your subjects', padding: const EdgeInsets.only(top: 8), trailing: TextButton.icon(onPressed: () => subject(context, null, reload), icon: const Icon(Icons.add, size: 18), label: const Text('Add subject')),
               child: subjects.isEmpty
@@ -132,9 +198,6 @@ class TeacherClass extends StatelessWidget {
                     ]),
             ),
             if (work.isNotEmpty) Panel(title: 'Assignments', padding: const EdgeInsets.only(top: 12), child: AssignmentTable(work, showClass: false)),
-            Panel(title: 'Students', padding: const EdgeInsets.only(top: 12), child: students.isEmpty ? const Notice(title: 'No students yet', text: 'Your administrator adds students to classes.') : DataList(cols: const [Col('Name', flex: 4), Col('Roll number', flex: 2), Col('Submitted', flex: 2)], rows: [
-              for (final s in students) RowItem([Person(s['name'], s['email']), Text('${s['rollNo']}'), Text('${s['submitted']} of ${s['total']}')]),
-            ])),
           ]);
         },
       );

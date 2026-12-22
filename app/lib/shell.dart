@@ -42,7 +42,7 @@ class _ShellState extends State<Shell> {
       appBar: compact ? AppBar(backgroundColor: C.surface, titleSpacing: 0, shape: const Border(bottom: BorderSide(color: C.line)), title: const Wordmark(), actions: const [Bell(), SizedBox(width: 4)]) : null,
       drawer: compact ? Drawer(backgroundColor: C.side, shape: const RoundedRectangleBorder(), child: SafeArea(child: Side(widget.path, inDrawer: true))) : null,
       body: compact
-          ? widget.child
+          ? SafeArea(top: false, child: widget.child)
           : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Container(width: 256, decoration: const BoxDecoration(color: C.side), child: Side(widget.path)),
               Expanded(child: widget.child),

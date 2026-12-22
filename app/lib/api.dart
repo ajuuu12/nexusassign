@@ -27,6 +27,8 @@ class Api {
   Future<dynamic> delete(String path) => _send(http.Request('DELETE', _uri(path)));
 
   Future<dynamic> upload(String method, String path, J data, List<PickedFile> files) {
+    final limit = session.config['maxUploadMb'] as num?;
+    if (limit != null && files.fold<int>(0, (total, f) => total + f.bytes.length) > limit * 1000000) throw ApiError('The total upload must be $limit MB or less on the hosted site. Try fewer or compressed files.');
     final r = http.MultipartRequest(method, _uri(path))..fields['data'] = jsonEncode(data);
     for (final f in files) { r.files.add(http.MultipartFile.fromBytes('files', f.bytes, filename: f.name)); }
     return _send(r);
@@ -58,7 +60,7 @@ class Api {
 
   Future<String> fileLink(String id, {bool inline = false}) async => (await post('/files/$id/link', {'inline': inline}))['url'] as String;
   Future<void> download(J file) async => openUrl(await fileLink(file['id']), downloadAs: file['name']);
-  Future<void> open(J file) async => openUrl(await fileLink(file['id'], inline: true));
+  Future<void> open(J file) => openProtectedUrl(() => fileLink(file['id'], inline: true));
 }
 
 class Session extends ChangeNotifier {
