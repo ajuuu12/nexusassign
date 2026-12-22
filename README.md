@@ -46,7 +46,7 @@ environment (Production or Preview) and redeploy:
 - `SUPABASE_BUCKET` defaults to the private `uploads` bucket.
 - Optional `SESSION_SECRET` (stable random value, at least 32 characters) preserves sessions across Supabase key rotation. If omitted or shorter than 32 characters, Vercel derives a separate strong signing key from the server-only Supabase credential (a short value is used only as derivation context); rotating that credential or changing the context signs users out.
 - `DEMO_DATA=false` for real data; never seed publicly known demo passwords into a real college
-- `ADMIN_EMAIL`, `ADMIN_PASSWORD` for first-time setup using a strong unique password. Existing admin logins are not reset.
+- `ADMIN_EMAIL`, `ADMIN_PASSWORD` for first-time setup using a real email address and a unique password of 12–100 characters. Environment values are not literal variable names. Only the legacy invalid account `admin_email` is repaired once, on a production deployment, after re-running the SQL schema. Valid existing admin logins are never reset.
 
 Verify `/api/health` and `/api/config` return JSON HTTP 200, then open the
 homepage or `/login`. A Vercel platform 404 indicates a missing route or incorrect deployment root. If `/api/health` returns JSON 503, its fixed diagnostic code identifies missing configuration, invalid key, database/schema issues or missing administrator setup without exposing secrets. The app never falls back to ephemeral local storage or temporary signing keys on Vercel.

@@ -1,6 +1,7 @@
 // First start: create a demo college, or just an administrator when ADMIN_EMAIL is set.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { ensureAdmin } from './admin-bootstrap.js';
 import { config, ROOT } from './config.js';
 import { db } from './store/index.js';
 import { saveFiles } from './services/files.js';
@@ -11,24 +12,7 @@ const HOUR = 3600000, DAY = 24 * HOUR;
 export const DEMO_PASSWORD = 'demo1234';
 
 export async function bootstrap() {
-  const admins = await db.list('users', { role: 'admin' });
-  if (admins.length) {
-    // Repair just a configured admin whose first Supabase bootstrap wrote
-    // the profile but failed before creating a login. Never reset a password.
-    const admin = admins.find(u => u.email === config.adminEmail.toLowerCase());
-    if (admin && db.hasLogin && !(await db.hasLogin(admin.id))) {
-      if (config.adminPassword.length < 8) throw new Error('Configured administrator is missing a login. Set ADMIN_PASSWORD to repair it.');
-      await db.createLogin(admin.id, admin.email, config.adminPassword);
-    }
-    return;
-  }
-  if (config.adminEmail) {
-    if (config.adminPassword.length < 8) throw new Error('Set ADMIN_PASSWORD (at least 8 characters) together with ADMIN_EMAIL.');
-    const a = await db.insert('users', { name: 'Administrator', email: config.adminEmail.toLowerCase(), role: 'admin', active: true, sessionV: 0 });
-    await db.createLogin(a.id, a.email, config.adminPassword);
-    return console.log(`Created administrator ${a.email}.`);
-  }
-  if (!config.demo) throw new Error('No administrator exists. Set ADMIN_EMAIL and ADMIN_PASSWORD in server/.env and start again.');
+  if (await ensureAdmin(db, config)) return;
   await demo();
   console.log(`Created the demo college. Demo password: ${DEMO_PASSWORD}`);
 }

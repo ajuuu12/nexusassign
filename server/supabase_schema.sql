@@ -186,3 +186,36 @@ begin
   end loop;
 end $$;
 notify pgrst, 'reload schema';
+
+-- One-time repair of the literal placeholder saved by an older bootstrap.
+-- Invoker rights only; the service role already owns access to both tables.
+create or replace function public.nexus_repair_placeholder_admin(
+  target_id text, new_email text, new_salt text, new_hash text
+) returns boolean language plpgsql security invoker set search_path = '' as $$
+declare current_user_row public.users%rowtype;
+begin
+  if new_email is null or length(new_email) > 120
+     or new_email <> lower(new_email)
+     or new_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
+     or new_salt is null or new_salt !~ '^[0-9a-f]{32}$'
+     or new_hash is null or new_hash !~ '^[0-9a-f]{128}$' then
+    raise exception 'Invalid replacement credentials';
+  end if;
+  select * into current_user_row from public.users
+    where id = target_id and role = 'admin' for update;
+  if not found or current_user_row.email is distinct from 'admin_email' or current_user_row.active is distinct from true then
+    return false;
+  end if;
+  if exists (select 1 from public.users where role='admin' and id <> target_id)
+     or exists (select 1 from public.users where lower(email)=new_email and id <> target_id) then
+    raise exception 'Administrator recovery conflicts with existing accounts';
+  end if;
+  insert into public._logins(uid,salt,hash) values(target_id,new_salt,new_hash)
+    on conflict(uid) do update set salt=excluded.salt, hash=excluded.hash;
+  update public.users set email=new_email, sessionv=coalesce(sessionv,0)+1 where id=target_id;
+  return true;
+end;
+$$;
+revoke all on function public.nexus_repair_placeholder_admin(text,text,text,text) from public, anon, authenticated;
+grant execute on function public.nexus_repair_placeholder_admin(text,text,text,text) to service_role;
+notify pgrst, 'reload schema';
