@@ -12,7 +12,7 @@ export function createApp() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  // CORS for cross-origin frontend calls (if frontend and backend are on different domains)
+  // CORS for cross-origin frontend calls
   app.use(cors({
     origin: process.env.FRONTEND_URL || '*',
     credentials: true,
