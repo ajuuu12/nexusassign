@@ -45,7 +45,7 @@ export const config = {
   adminEmail: e.ADMIN_EMAIL || '',
   adminPassword: e.ADMIN_PASSWORD || '',
   firebase: { projectId: e.FIREBASE_PROJECT_ID, bucket: e.FIREBASE_STORAGE_BUCKET, apiKey: e.FIREBASE_WEB_API_KEY },
-  supabase: { url: supabaseUrl, serviceKey: supabaseServiceKey, bucket: e.SUPABASE_BUCKET || 'uploads' },
+  supabase: { url: supabaseUrl, serviceKey: supabaseServiceKey, publishableKey: e.SUPABASE_PUBLISHABLE_KEY || e.SUPABASE_ANON_KEY, bucket: e.SUPABASE_BUCKET || 'uploads' },
   maxFileMb: Number(e.MAX_FILE_MB || 20),
 };
 
