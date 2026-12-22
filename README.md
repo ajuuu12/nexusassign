@@ -42,17 +42,14 @@ lowercase SQL identifiers to the app's camelCase properties.
 Configure these Vercel **server-side** environment variables for the intended
 environment (Production or Preview) and redeploy:
 - `DATA_DRIVER=supabase`
-- `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` (secret), `SUPABASE_BUCKET=uploads`
-- `SESSION_SECRET` (stable, randomly generated, at least 32 characters)
+- `SUPABASE_URL` (or `NEXT_PUBLIC_SUPABASE_URL`) and `SUPABASE_SERVICE_KEY` (server-only; also accepts `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_SECRET_KEY`). Never use the anon or publishable key here.
+- `SUPABASE_BUCKET` defaults to the private `uploads` bucket.
+- Optional `SESSION_SECRET` (stable random value, at least 32 characters) preserves sessions across Supabase key rotation. If omitted or shorter than 32 characters, Vercel derives a separate strong signing key from the server-only Supabase credential (a short value is used only as derivation context); rotating that credential or changing the context signs users out.
 - `DEMO_DATA=false` for real data; never seed publicly known demo passwords into a real college
 - `ADMIN_EMAIL`, `ADMIN_PASSWORD` for first-time setup using a strong unique password. Existing admin logins are not reset.
 
 Verify `/api/health` and `/api/config` return JSON HTTP 200, then open the
-homepage or `/login`. A Vercel platform 404 indicates a missing route or
-incorrect deployment root; a JSON 503 means the function is present but
-couldn't initialize (inspect the Vercel function logs to identify missing
-environment settings or schema). The app does not fall back to ephemeral
-local storage or generate temporary signing secrets on Vercel.
+homepage or `/login`. A Vercel platform 404 indicates a missing route or incorrect deployment root. If `/api/health` returns JSON 503, its fixed diagnostic code identifies missing configuration, invalid key, database/schema issues or missing administrator setup without exposing secrets. The app never falls back to ephemeral local storage or temporary signing keys on Vercel.
 
 The serverless platform is not an always-on worker; periodic reminders and
 large file analysis jobs require a persistent worker or scheduled setup.

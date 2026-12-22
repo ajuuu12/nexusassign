@@ -1,5 +1,6 @@
 // One discoverable Vercel function owns the existing Express /api routes.
 import { init } from './index.js';
+import { startupDiagnostic } from './startup-diagnostic.js';
 
 export function originalApiUrl(rawUrl) {
   const url = new URL(rawUrl || '/', 'http://localhost');
@@ -24,6 +25,8 @@ export default async function handler(req, res) {
     res.statusCode = 503;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    res.end(JSON.stringify({ error: 'The server is temporarily unavailable. Please try again or contact your administrator.' }));
+    const body = { error: 'The server is temporarily unavailable. Please try again or contact your administrator.' };
+    if (String(req.url).split('?')[0] === '/api/health') Object.assign(body, startupDiagnostic(err));
+    res.end(JSON.stringify(body));
   }
 }
