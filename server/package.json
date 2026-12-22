@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@napi-rs/canvas": "^0.1.96",
+    "@supabase/supabase-js": "^2.121.0",
     "archiver": "^7.0.1",
     "express": "^4.22.3",
     "firebase-admin": "^13.10.0",

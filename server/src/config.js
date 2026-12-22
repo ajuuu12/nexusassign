@@ -17,12 +17,13 @@ if (fs.existsSync(envFile)) {
 const e = process.env;
 export const config = {
   port: Number(e.PORT || 8080),
-  driver: e.DATA_DRIVER === 'firebase' ? 'firebase' : 'local',
+  driver: e.DATA_DRIVER === 'firebase' ? 'firebase' : e.DATA_DRIVER === 'supabase' ? 'supabase' : 'local',
   dataDir: path.resolve(ROOT, e.DATA_DIR || 'data'),
   demo: e.DEMO_DATA !== 'false',
   adminEmail: e.ADMIN_EMAIL || '',
   adminPassword: e.ADMIN_PASSWORD || '',
   firebase: { projectId: e.FIREBASE_PROJECT_ID, bucket: e.FIREBASE_STORAGE_BUCKET, apiKey: e.FIREBASE_WEB_API_KEY },
+  supabase: { url: e.SUPABASE_URL, serviceKey: e.SUPABASE_SERVICE_KEY, bucket: e.SUPABASE_BUCKET },
   maxFileMb: Number(e.MAX_FILE_MB || 20),
 };
 
