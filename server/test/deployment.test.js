@@ -17,7 +17,9 @@ before(async () => {
     SESSION_SECRET: 'local-only-test-signing-key-not-for-production',
   });
   delete process.env.VERCEL;
-  ({ default: handler, originalApiUrl } = await import('../../api/nexus.js'));
+  ({ default: handler, originalApiUrl } = await import('../api/nexus.js'));
+  const rootEntry = await import('../../api/nexus.js');
+  assert.equal(rootEntry.default, handler);
   server = http.createServer(handler).listen(0, '127.0.0.1');
   await once(server, 'listening');
   base = 'http://127.0.0.1:' + server.address().port;

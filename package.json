@@ -5,7 +5,7 @@
   "type": "module",
   "description": "AI-powered assignment management for colleges \u2014 Flutter Web + Node.js + Supabase",
   "scripts": {
-    "vercel-build": "node scripts/check-deployment.mjs"
+    "vercel-build": "node server/scripts/check-deployment.mjs"
   },
   "dependencies": {
     "@napi-rs/canvas": "^0.1.96",

@@ -31,11 +31,7 @@ Local storage keeps everything in `server/data`; back that folder up. Run one se
 
 ## Vercel + Supabase deployment
 
-Use the repository root as the Vercel Root Directory, Framework Preset Other,
-and Node.js 22. The committed Flutter build is in `public/`; the single
-`api/nexus.js` function handles the existing `/api/*` paths. Vercel runs
-`npm run vercel-build` to verify the artifacts. No Flutter install is needed
-for a deployment of the committed UI.
+The Vercel Root Directory may be the repository root **or** `server` (the existing project uses `server`). Both contain Vercel configuration, the committed Flutter build in `public/`, and an `api/nexus.js` function forwarding to the same Express handler. Use Framework Preset Other and Node.js 22 or newer. Both roots support `npm run vercel-build` to verify the artifacts. No Flutter install is needed for the committed UI.
 
 In the existing NexusAssign Supabase project, run `server/supabase_schema.sql`
 in the SQL editor (idempotent; adds missing analysis columns and restricts
