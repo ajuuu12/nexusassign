@@ -99,6 +99,14 @@ export class SupabaseStore {
     const { error } = await this.sb.from('_logins').upsert(await this.passwordRow(uid, password), { onConflict: 'uid', ignoreDuplicates: true });
     if (error) throw error;
   }
+  async repairPlaceholderAdmin(uid, email, password) {
+    const { salt, hash } = await this.passwordRow(uid, password);
+    const { data, error } = await this.sb.rpc('nexus_repair_placeholder_admin', {
+      target_id: uid, new_email: email, new_salt: salt, new_hash: hash,
+    });
+    if (error) throw error;
+    return data === true;
+  }
   async setPassword(uid, password) {
     const { error } = await this.sb.from('_logins').upsert(await this.passwordRow(uid, password));
     if (error) throw error;
