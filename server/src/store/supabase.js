@@ -1,9 +1,26 @@
 // Supabase driver: PostgreSQL tables + Supabase Storage + self-managed password hashes.
 // Keeps the same store interface as local/firebase so the rest of the app needs no changes.
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import { createClient } from '@supabase/supabase-js';
 
-const scrypt = (password, salt) => crypto.scrypt(password, salt, 64);
+const scrypt = promisify(crypto.scrypt);
+
+// The project's SQL uses unquoted identifiers, folded to lowercase by
+// PostgreSQL. Translate only top-level row keys (JSON feature data is opaque).
+const fields = [
+  'sessionV', 'createdAt', 'rollNo', 'classId', 'startsOn', 'endsOn',
+  'teacherIds', 'yearId', 'teacherId', 'dueAt', 'maxMarks', 'graceHours',
+  'acceptLate', 'penaltyPerDay', 'maxPenaltyPct', 'allowedTypes', 'subjectId',
+  'assignmentId', 'studentId', 'submittedAt', 'gradedAt', 'ownerId',
+  'requestedDueAt', 'newDueAt', 'decidedAt', 'userId', 'reviewedAt',
+  'studentA', 'studentB', 'foundAt',
+];
+const toColumn = new Map(fields.map(key => [key, key.toLowerCase()]));
+const fromColumn = new Map(fields.map(key => [key.toLowerCase(), key]));
+const column = key => toColumn.get(key) || key;
+export const toDbRow = doc => Object.fromEntries(Object.entries(doc).map(([k, v]) => [column(k), v]));
+export const fromDbRow = doc => doc == null ? null : Object.fromEntries(Object.entries(doc).map(([k, v]) => [fromColumn.get(k) || k, v]));
 
 export class SupabaseStore {
   name = 'supabase';
@@ -12,7 +29,7 @@ export class SupabaseStore {
     if (!url || !serviceKey || !bucket) {
       throw new Error('DATA_DRIVER=supabase needs SUPABASE_URL, SUPABASE_SERVICE_KEY and SUPABASE_BUCKET');
     }
-    const sb = createClient(url, serviceKey);
+    const sb = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
     const s = new SupabaseStore();
     s.sb = sb;
     s.bucket = bucket;
@@ -21,27 +38,29 @@ export class SupabaseStore {
 
   async list(c, where = {}) {
     let q = this.sb.from(c).select('*');
-    for (const [k, v] of Object.entries(where)) q = q.eq(k, v);
+    for (const [k, v] of Object.entries(where)) q = v === null ? q.is(column(k), null) : q.eq(column(k), v);
     const { data, error } = await q;
     if (error) throw error;
-    return data || [];
+    return (data || []).map(fromDbRow);
   }
 
   async get(c, id) {
-    const { data, error } = await this.sb.from(c).select('*').eq('id', id).single();
-    if (error) return null;
-    return data;
+    if (!id) return null;
+    const { data, error } = await this.sb.from(c).select('*').eq('id', id).maybeSingle();
+    if (error) throw error;
+    return fromDbRow(data);
   }
 
   async insert(c, doc) {
     const d = { ...doc, id: doc.id || crypto.randomUUID() };
-    const { error } = await this.sb.from(c).insert(d);
+    const table = this.sb.from(c);
+    const { error } = await (doc.id ? table.upsert(toDbRow(d)) : table.insert(toDbRow(d)));
     if (error) throw error;
     return d;
   }
 
   async update(c, id, patch) {
-    const { error } = await this.sb.from(c).update(patch).eq('id', id);
+    const { error } = await this.sb.from(c).update(toDbRow(patch)).eq('id', id);
     if (error) throw error;
     return this.get(c, id);
   }
@@ -71,18 +90,35 @@ export class SupabaseStore {
   }
 
   // ---- logins (password hashes stored in a _logins table, keyed by users.id) ----
-  async createLogin(uid, email, password) { await this.setPassword(uid, password); }
-  async setPassword(uid, password) {
+  async passwordRow(uid, password) {
     const salt = crypto.randomBytes(16).toString('hex');
-    const hash = (await scrypt(password, salt)).toString('hex');
-    await this.sb.from('_logins').upsert({ uid, salt, hash });
+    const hash = (await scrypt(password, salt, 64)).toString('hex');
+    return { uid, salt, hash };
   }
+  async createLogin(uid, email, password) {
+    const { error } = await this.sb.from('_logins').upsert(await this.passwordRow(uid, password), { onConflict: 'uid', ignoreDuplicates: true });
+    if (error) throw error;
+  }
+  async setPassword(uid, password) {
+    const { error } = await this.sb.from('_logins').upsert(await this.passwordRow(uid, password));
+    if (error) throw error;
+  }
+  async getLogin(uid) {
+    if (!uid) return null;
+    const { data, error } = await this.sb.from('_logins').select('salt,hash').eq('uid', uid).maybeSingle();
+    if (error) throw error;
+    return data;
+  }
+  async hasLogin(uid) { return !!(await this.getLogin(uid)); }
   async updateLoginEmail() {}
-  async removeLogin(uid) { await this.sb.from('_logins').delete().eq('uid', uid); }
+  async removeLogin(uid) {
+    const { error } = await this.sb.from('_logins').delete().eq('uid', uid);
+    if (error) throw error;
+  }
   async verifyLogin(user, password) {
-    const { data } = await this.sb.from('_logins').select('salt, hash').eq('uid', user?.id).single();
-    if (!data) return false;
-    const h = await scrypt(password, data.salt);
-    return crypto.timingSafeEqual(h, Buffer.from(data.hash, 'hex'));
+    const data = await this.getLogin(user?.id);
+    const hash = await scrypt(password, data?.salt || 'none', 64);
+    const expected = Buffer.from(data?.hash || '', 'hex');
+    return expected.length === hash.length && crypto.timingSafeEqual(hash, expected);
   }
 }

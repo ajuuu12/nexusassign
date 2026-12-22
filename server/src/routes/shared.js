@@ -14,6 +14,8 @@ export async function publicUser(u) {
   return { id: u.id, name: u.name, email: u.email, role: u.role, rollNo: u.rollNo || '', department: u.department || '', className: cls?.name || '', level: cls?.level || null };
 }
 
+r.get('/health', h(() => ({ status: 'ok' })));
+
 r.get('/config', h(() => ({ demo: config.demo && !config.adminEmail, maxFileMb: config.maxFileMb, driver: db.name, types: Object.keys(TYPES) })));
 
 r.post('/auth/login', h(async (req) => {

@@ -17,9 +17,9 @@ if (fs.existsSync(envFile)) {
 const e = process.env;
 export const config = {
   port: Number(e.PORT || 8080),
-  driver: e.DATA_DRIVER === 'firebase' ? 'firebase' : e.DATA_DRIVER === 'supabase' ? 'supabase' : 'local',
+  driver: e.DATA_DRIVER === 'firebase' ? 'firebase' : e.DATA_DRIVER === 'supabase' || (!e.DATA_DRIVER && e.VERCEL === '1' && e.SUPABASE_URL) ? 'supabase' : 'local',
   dataDir: path.resolve(ROOT, e.DATA_DIR || 'data'),
-  demo: e.DEMO_DATA !== 'false',
+  demo: e.VERCEL === '1' ? e.DEMO_DATA === 'true' : e.DEMO_DATA !== 'false',
   adminEmail: e.ADMIN_EMAIL || '',
   adminPassword: e.ADMIN_PASSWORD || '',
   firebase: { projectId: e.FIREBASE_PROJECT_ID, bucket: e.FIREBASE_STORAGE_BUCKET, apiKey: e.FIREBASE_WEB_API_KEY },
@@ -27,9 +27,20 @@ export const config = {
   maxFileMb: Number(e.MAX_FILE_MB || 20),
 };
 
+/** Reject ephemeral storage and unsigned sessions before any database writes. */
+export function validateDeploymentConfig() {
+  if (e.VERCEL !== '1') return;
+  if (config.driver === 'local') throw new Error('Vercel requires DATA_DRIVER=supabase or firebase; local storage is not durable.');
+  if (!e.SESSION_SECRET || e.SESSION_SECRET.length < 32) throw new Error('Set a stable SESSION_SECRET of at least 32 characters in Vercel.');
+  if (config.driver === 'supabase' && (!config.supabase.url || !config.supabase.serviceKey || !config.supabase.bucket)) {
+    throw new Error('Set SUPABASE_URL, SUPABASE_SERVICE_KEY, and SUPABASE_BUCKET in Vercel.');
+  }
+}
+
 /** Key used to sign sessions. Generated once and kept beside the data unless SESSION_SECRET is set. */
 export function sessionSecret() {
   if (e.SESSION_SECRET) return e.SESSION_SECRET;
+  if (e.VERCEL === '1') throw new Error('SESSION_SECRET is required in Vercel.');
   const file = path.join(config.dataDir, 'session.key');
   if (!fs.existsSync(file)) {
     fs.mkdirSync(config.dataDir, { recursive: true });
