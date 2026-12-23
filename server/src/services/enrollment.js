@@ -1,6 +1,18 @@
 import { db } from '../store/index.js';
 import { fail, str, email, password } from '../http.js';
 
+// Roll numbers identify a student within a class, not across the college.
+// Keep inactive/pending records reserved until resolved, but allow a rejected
+// enrollment's roll to be used by a different, legitimate applicant.
+export async function studentRollExists(classId, rollNo, exceptId) {
+  const normalized = rollNo.trim().toUpperCase();
+  const rows = await db.list('users', { role: 'student', classId: classId ?? null });
+  return rows.some(u => u.id !== exceptId && u.enrollmentStatus !== 'rejected' &&
+    u.rollNo?.trim().toUpperCase() === normalized);
+}
+const signupConflict = () => fail(409, 'These details may already be registered. Check your own email, class and roll number. If you already requested approval, contact your teacher.');
+const duplicateEmail = err => ['23505','email_exists','user_already_exists','auth/email-already-exists'].includes(err?.code);
+
 export const registrationAvailable = () => db.supportsRegistration === true;
 export async function openClasses() {
   if (!registrationAvailable()) return [];
@@ -16,15 +28,24 @@ export async function registerStudent(body) {
   const rollNo = str(body?.rollNo,'Roll number',{max:30}).toUpperCase();
   const cls = (await openClasses()).find(c=>c.id===body?.classId);
   if (!cls) throw fail(400,'Choose an active class.');
-  if ((await db.list('users',{email:mail})).length || (await db.list('users',{role:'student'})).some(u=>u.rollNo?.toUpperCase()===rollNo && (u.active || u.enrollmentStatus==='pending')))
-    throw fail(409,'An existing account may already use these details. Ask your administrator.');
-  const u = await db.insert('users',{name,email:mail,rollNo,classId:cls.id,role:'student',active:false,enrollmentStatus:'pending',sessionV:0,createdAt:new Date().toISOString()});
+  const [existing, rollTaken] = await Promise.all([
+    db.list('users',{email:mail}), studentRollExists(cls.id,rollNo),
+  ]);
+  if (existing.length || rollTaken) throw signupConflict();
+  let u;
+  try {
+    u = await db.insert('users',{name,email:mail,rollNo,classId:cls.id,role:'student',active:false,enrollmentStatus:'pending',sessionV:0,createdAt:new Date().toISOString()});
+  } catch (err) {
+    // A simultaneous request can hit the database's unique email constraint.
+    if (duplicateEmail(err)) throw signupConflict();
+    throw err;
+  }
   try { await db.createPendingLogin(u.id,mail,pass); }
   catch (err) {
     // Only remove a known-new profile whose native login is demonstrably unlinked.
     const profile = await db.get('users',u.id).catch(()=>undefined);
     if (profile && !profile.authId) await db.remove('users',u.id);
-    if (['email_exists','user_already_exists','auth/email-already-exists'].includes(err.code)) throw fail(409,'An existing account may already use these details. Ask your administrator.');
+    if (duplicateEmail(err)) throw signupConflict();
     throw err;
   }
   return {pending:true};
@@ -45,7 +66,7 @@ export async function decideEnrollment(user,id,decision) {
   if (student.active || student.enrollmentStatus!=='pending') throw fail(409,'This request is no longer pending.');
   if (decision==='approve') {
     if (!(await db.get('years',cls.yearId))?.active) throw fail(409,'The class academic year is not active.');
-    if ((await db.list('users',{role:'student',active:true})).some(u=>u.id!==student.id&&u.rollNo?.toUpperCase()===student.rollNo?.toUpperCase())) throw fail(409,'This roll number belongs to an approved student.');
+    if (await studentRollExists(cls.id,student.rollNo,student.id)) throw fail(409,'This roll number is already in use in this class. Resolve the conflicting enrollment first.');
     await db.approvePendingLogin(student);
   }
   if (!(await db.commitEnrollmentDecision(student.id,{enrollmentStatus:decision==='approve'?'approved':'rejected',active:decision==='approve',sessionV:(student.sessionV||0)+1}))) throw fail(409,'Another reviewer has already decided this request. Refresh the list.');

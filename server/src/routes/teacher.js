@@ -12,7 +12,7 @@ import { queueAnalysis, submissionFeatures, ignoredText, snapshot, pairIsCurrent
 import { prepare, matchedRanges } from '../services/textsimilarity.js';
 import { makeToken, readToken } from '../auth.js';
 
-import { pendingEnrollments, decideEnrollment } from '../services/enrollment.js';
+import { pendingEnrollments, decideEnrollment, studentRollExists } from '../services/enrollment.js';
 
 const r = Router();
 r.get('/enrollments', h(req => pendingEnrollments(req.user)));
@@ -126,9 +126,11 @@ r.post('/classes/:id/students', h(async (req) => {
   const name = str(req.body?.name, 'Full name', { max: 80 });
   const mail = email(req.body?.email);
   const rollNo = str(req.body?.rollNo, 'Roll number', { max: 30 }).toUpperCase();
-  const existing = await db.list('users');
-  if (existing.some(u => u.email?.toLowerCase() === mail)) throw fail(409, 'This email already has an account. Ask an administrator to move the student if needed.');
-  if (existing.some(u => u.role === 'student' && u.rollNo?.toUpperCase() === rollNo)) throw fail(409, 'This roll number is already in use.');
+  const [existing, rollTaken] = await Promise.all([
+    db.list('users', { email: mail }), studentRollExists(cls.id, rollNo),
+  ]);
+  if (existing.length) throw fail(409, 'This email already has an account. Ask an administrator to move the student if needed.');
+  if (rollTaken) throw fail(409, 'This roll number is already in use in this class.');
   const pass = req.body?.password ? password(req.body.password) : 'Nx-' + crypto.randomBytes(12).toString('base64url');
   // Do not accept a client-controlled role, class, or account ID.
   const u = await db.insert('users', { name, email: mail, rollNo, classId: cls.id, role: 'student', active: true, sessionV: 0, createdAt: new Date().toISOString() });
@@ -153,7 +155,7 @@ r.put('/classes/:id/students/:studentId', h(async req => {
   const student = await classStudent(req.user, req.params.id, req.params.studentId);
   const name = str(req.body?.name, 'Full name', { max: 80 });
   const rollNo = str(req.body?.rollNo, 'Roll number', { max: 30 }).toUpperCase();
-  if ((await db.list('users', { role: 'student' })).some(u => u.id !== student.id && u.rollNo?.toUpperCase() === rollNo)) throw fail(409, 'This roll number is already in use.');
+  if (await studentRollExists(student.classId, rollNo, student.id)) throw fail(409, 'This roll number is already in use in this class.');
   await db.update('users', student.id, { name, rollNo });
   return { ok: true };
 }));

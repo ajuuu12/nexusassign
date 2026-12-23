@@ -5,7 +5,7 @@ import { h, fail, str, num, date, email, password } from '../http.js';
 import { by, byId } from './access.js';
 import { deleteFiles } from '../services/files.js';
 
-import { pendingEnrollments, decideEnrollment } from '../services/enrollment.js';
+import { pendingEnrollments, decideEnrollment, studentRollExists } from '../services/enrollment.js';
 
 const r = Router();
 r.get('/enrollments', h(req => pendingEnrollments(req.user)));
@@ -121,9 +121,9 @@ async function cleanUser(body, role, id) {
   const u = { name: str(body.name, 'Full name', { max: 80 }), email: email(body.email), active: body.active !== false };
   if ((await db.list('users', { email: u.email })).some((x) => x.id !== id)) throw fail(409, `${u.email} is already in use.`);
   if (role === 'student') {
-    u.rollNo = str(body.rollNo, 'Roll number', { max: 30 });
+    u.rollNo = str(body.rollNo, 'Roll number', { max: 30 }).toUpperCase();
     u.classId = body.classId ? (await must('classes', body.classId, 'class')).id : null;
-    if ((await db.list('users', { rollNo: u.rollNo })).some((x) => x.id !== id)) throw fail(409, `Roll number ${u.rollNo} is already in use.`);
+    if (await studentRollExists(u.classId, u.rollNo, id)) throw fail(409, `Roll number ${u.rollNo} is already in use in this class.`);
   } else u.department = str(body.department, 'Department', { max: 80, optional: true });
   return u;
 }
