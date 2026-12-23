@@ -157,7 +157,17 @@ test('student self-registration stays inactive until authorized teacher or admin
   assert.ok(pending);assert.equal(pending.classId,cls.id);assert.equal(pending.password,undefined);
   const student=await mod.store.db.get('users',pending.id);
   assert.equal(student.role,'student');assert.equal(student.active,false);assert.equal(student.enrollmentStatus,'pending');
-  assert.equal((await call(null,'POST','/auth/student-signup',{...data,email:'other-qa@example.test'})).status,409);
+  const collision = await call(null,'POST','/auth/student-signup',{...data,email:'other-qa@example.test',rollNo:'self-qa'});
+  assert.equal(collision.status,409);
+  assert.match(collision.error,/class and roll number/);
+  const otherClass = options.find(c=>c.id!==cls.id);
+  const other = {...data,email:'second-class-qa@example.test',classId:otherClass.id,rollNo:'self-qa'};
+  // Same roll number is valid in another class; email is still globally unique.
+  assert.equal((await call(null,'POST','/auth/student-signup',{...other,email:data.email})).status,409);
+  assert.equal((await call(null,'POST','/auth/student-signup',other)).status,200);
+  const otherPending=(await call('admin','GET','/admin/enrollments')).list.find(u=>u.email===other.email);
+  assert.equal(otherPending.classId,otherClass.id);
+  assert.equal(otherPending.rollNo,pending.rollNo);
   assert.ok((await call('admin','GET','/admin/enrollments')).list.some(x=>x.id===pending.id));
   assert.ok(!(await call('t2','GET','/teacher/enrollments')).list.some(x=>x.id===pending.id));
   assert.equal((await call('t2','POST',`/teacher/enrollments/${pending.id}`,{decision:'approve'})).status,404);
@@ -165,6 +175,17 @@ test('student self-registration stays inactive until authorized teacher or admin
   assert.equal((await call('admin','PUT',`/admin/users/${pending.id}`,{...data,active:true})).status,409);
   assert.equal((await call('t','POST',`/teacher/enrollments/${pending.id}`,{decision:'approve'})).status,200);
   assert.equal((await login('newsignup',data.email,data.password)).status,200);
+  assert.equal((await call('admin','POST',`/admin/enrollments/${otherPending.id}`,{decision:'approve'})).status,200);
+  assert.equal((await login('otherClassSignup',other.email,other.password)).status,200);
+  // Manual creation and editing use the same class-scoped rule.
+  const manual = await call('admin','POST','/admin/users',{...data,role:'student',email:'manual-scope-qa@example.test',rollNo:'scope-qa',classId:cls.id});
+  assert.equal(manual.status,200);
+  const manualOther = await call('admin','POST','/admin/users',{...data,role:'student',email:'manual-other-scope-qa@example.test',rollNo:'SCOPE-QA',classId:otherClass.id});
+  assert.equal(manualOther.status,200);
+  assert.equal((await call('admin','PUT',`/admin/users/${manualOther.id}`,{...data,email:'manual-other-scope-qa@example.test',rollNo:'scope-qa',classId:cls.id})).status,409);
+  assert.equal((await call('t','PUT',`/teacher/classes/${cls.id}/students/${manual.id}`,{name:'QA edited',rollNo:data.rollNo})).status,409);
+  await call('admin','DELETE',`/admin/users/${manual.id}`);
+  await call('admin','DELETE',`/admin/users/${manualOther.id}`);
   assert.equal((await call('newsignup','GET','/student/assignments')).status,200);
   assert.equal((await call('newsignup','GET','/teacher/classes')).status,403);
   assert.equal((await call('admin','POST',`/admin/enrollments/${pending.id}`,{decision:'reject'})).status,409);
@@ -174,7 +195,27 @@ test('student self-registration stays inactive until authorized teacher or admin
   assert.equal((await call('admin','POST',`/admin/enrollments/${rejected.id}`,{decision:'reject'})).status,200);
   assert.ok([401,403].includes((await login('decline',decline.email,decline.password)).status));
   await call('admin','DELETE',`/admin/users/${pending.id}`);
+  await call('admin','DELETE',`/admin/users/${otherPending.id}`);
   await call('admin','DELETE',`/admin/users/${rejected.id}`);
+});
+
+test('registration safely handles database and native Auth duplicate conflicts', async () => {
+  const db = mod.store.db;
+  const {registerStudent,openClasses}=await import('../src/services/enrollment.js');
+  const [cls]=await openClasses();
+  const data={name:'Conflict QA',email:'conflict-qa@example.test',rollNo:'CONFLICT-QA',classId:cls.id,password:'synthetic-password'};
+  const origInsert=db.insert, origCreatePendingLogin=db.createPendingLogin;
+  try {
+    db.insert=async()=>{throw Object.assign(new Error('sensitive DB detail'),{code:'23505'});};
+    await assert.rejects(()=>registerStudent(data),e=>e.status===409 && !e.message.includes('sensitive'));
+    db.insert=origInsert;
+    db.createPendingLogin=async()=>{throw Object.assign(new Error('sensitive Auth detail'),{code:'email_exists'});};
+    await assert.rejects(()=>registerStudent(data),e=>e.status===409 && !e.message.includes('sensitive'));
+    assert.equal((await db.list('users',{email:data.email})).length,0);
+  } finally {
+    db.insert=origInsert;
+    db.createPendingLogin=origCreatePendingLogin;
+  }
 });
 
 test('demo analysis flags the copied essay and the shared handwriting, and nothing else', async () => {
