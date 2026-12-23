@@ -10,7 +10,9 @@ export async function studentRollExists(classId, rollNo, exceptId) {
   return rows.some(u => u.id !== exceptId && u.enrollmentStatus !== 'rejected' &&
     u.rollNo?.trim().toUpperCase() === normalized);
 }
-const signupConflict = () => fail(409, 'These details may already be registered. Check your own email, class and roll number. If you already requested approval, contact your teacher.');
+const rollConflict = () => fail(409, 'This roll number already exists in the selected class. Check your roll number or contact your teacher.');
+// Identify the email field without exposing account identity or approval status.
+const emailConflict = () => fail(409, 'This email cannot be used to register. If you already have an account or pending request, contact your teacher or sign in if approved.');
 const duplicateEmail = err => ['23505','email_exists','user_already_exists','auth/email-already-exists'].includes(err?.code);
 
 export const registrationAvailable = () => db.supportsRegistration === true;
@@ -31,13 +33,14 @@ export async function registerStudent(body) {
   const [existing, rollTaken] = await Promise.all([
     db.list('users',{email:mail}), studentRollExists(cls.id,rollNo),
   ]);
-  if (existing.length || rollTaken) throw signupConflict();
+  if (rollTaken) throw rollConflict();
+  if (existing.length) throw emailConflict();
   let u;
   try {
     u = await db.insert('users',{name,email:mail,rollNo,classId:cls.id,role:'student',active:false,enrollmentStatus:'pending',sessionV:0,createdAt:new Date().toISOString()});
   } catch (err) {
     // A simultaneous request can hit the database's unique email constraint.
-    if (duplicateEmail(err)) throw signupConflict();
+    if (duplicateEmail(err)) throw emailConflict();
     throw err;
   }
   try { await db.createPendingLogin(u.id,mail,pass); }
@@ -45,7 +48,9 @@ export async function registerStudent(body) {
     // Only remove a known-new profile whose native login is demonstrably unlinked.
     const profile = await db.get('users',u.id).catch(()=>undefined);
     if (profile && !profile.authId) await db.remove('users',u.id);
-    if (duplicateEmail(err)) throw signupConflict();
+    if (duplicateEmail(err)) throw emailConflict();
+    if (err.code === 'weak_password') throw fail(400,'Choose a stronger NexusAssign password, with a mix of letters, numbers and symbols.');
+    if (err.code === 'email_address_invalid') throw fail(400,'Enter a valid email address that you own.');
     throw err;
   }
   return {pending:true};
