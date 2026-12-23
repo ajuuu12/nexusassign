@@ -46,12 +46,23 @@ class _FormState extends State<_Form> {
   List<PickedFile> files = [];
   String? error;
 
-  num _n(TextEditingController c) => num.tryParse(c.text) ?? 0;
+  @override
+  void dispose() {
+    for (final controller in [title, instructions, marks, grace, perDay, max]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  num _n(TextEditingController c) {
+    final value = num.tryParse(c.text);
+    return value != null && value.isFinite ? value : 0;
+  }
 
   Future<void> save() async {
     setState(() => error = null);
     try {
-      if (subject == null) throw ApiError('Choose a subject.');
+      if (old == null && !widget.classes.any((c) => (c['subjects'] as List).any((s) => s['id'] == subject))) throw ApiError('Choose a subject.');
       if (title.text.trim().isEmpty) throw ApiError('Give the assignment a title.');
       if (due == null) throw ApiError('Choose a deadline.');
       final r = await api.upload(old == null ? 'POST' : 'PUT', '/teacher/assignments${old == null ? '' : '/${old!['id']}'}', {
@@ -104,7 +115,7 @@ class _FormState extends State<_Form> {
           ]),
         ),
         if (error != null) Semantics(liveRegion: true, child: Banner2(error!, tone: Tone.red)),
-        Wrap(spacing: 10, children: [Act(old == null ? 'Create assignment' : 'Save changes', save), TextButton(onPressed: () => context.go(back), child: const Text('Cancel'))]),
+        Wrap(spacing: 10, runSpacing: 8, children: [Act(old == null ? 'Create assignment' : 'Save changes', old == null && subjects.isEmpty ? null : save), TextButton(onPressed: () => context.go(back), child: const Text('Cancel'))]),
       ],
     );
   }

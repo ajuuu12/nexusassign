@@ -174,6 +174,14 @@ alter table public.pairs add column if not exists vocabulary double precision;
 alter table public.pairs add column if not exists handwriting double precision;
 alter table public.pairs add column if not exists foundAt text;
 
+-- Preserve fractional marks, grace hours and penalty percentages.
+alter table public.assignments
+  alter column maxMarks type numeric,
+  alter column graceHours type numeric,
+  alter column penaltyPerDay type numeric,
+  alter column maxPenaltyPct type numeric;
+alter table public.submissions alter column marks type numeric;
+
 -- The browser authenticates through Node, never directly against these
 -- tables. Restrict credentials, student records and assignment data.
 do $$

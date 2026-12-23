@@ -7,7 +7,7 @@ import 'theme.dart';
 import 'skeleton.dart';
 export 'skeleton.dart';
 
-bool isCompact(BuildContext c) => MediaQuery.sizeOf(c).width < 900;
+bool isCompact(BuildContext c) => MediaQuery.sizeOf(c).width < 1024;
 
 /// Loads data, with loading, error + retry, and reload that keeps the old content visible.
 class Load<T> extends StatefulWidget {
@@ -42,7 +42,7 @@ class _LoadState<T> extends State<Load<T>> {
   Widget build(BuildContext context) {
     if (data != null) return widget.builder(context, data as T, reload);
     if (error != null) {
-      return Center(child: Notice(title: 'This page did not load', text: errorText(error!), action: OutlinedButton(onPressed: () { setState(() => error = null); reload(); }, child: const Text('Try again'))));
+      return Center(child: SingleChildScrollView(child: Notice(title: 'This page did not load', text: errorText(error!), action: OutlinedButton(onPressed: () { setState(() => error = null); reload(); }, child: const Text('Try again')))));
     }
     return PageSkeleton(kind: widget.skeleton);
   }
@@ -60,8 +60,7 @@ class PageBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final pad = width < 420 ? 12.0 : isCompact(context) ? 16.0 : 36.0;
-    return Scrollbar(
-      child: SingleChildScrollView(
+    return SingleChildScrollView(
         primary: true,
         padding: EdgeInsets.fromLTRB(pad, isCompact(context) ? 16 : 32, pad, 56),
         child: Align(
@@ -82,7 +81,6 @@ class PageBody extends StatelessWidget {
             ]),
           ),
         ),
-      ),
     );
   }
 }
@@ -112,7 +110,12 @@ class Panel extends StatelessWidget {
             if (title != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 12, 0),
-                child: Row(children: [Expanded(child: Semantics(header: true, child: Text(title!, style: Theme.of(context).textTheme.titleMedium))), ?trailing]),
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [Semantics(header: true, child: Text(title!, style: Theme.of(context).textTheme.titleMedium)), ?trailing],
+                ),
               ),
             Padding(padding: padding == const EdgeInsets.all(20) && MediaQuery.sizeOf(context).width < 480 ? const EdgeInsets.all(14) : padding, child: child),
           ]),
@@ -178,7 +181,8 @@ class Banner2 extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
-      child: Row(children: [Expanded(child: Text(text, style: TextStyle(color: fg, fontWeight: FontWeight.w500))), ?action]),
+      child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: 12, crossAxisAlignment: WrapCrossAlignment.center,
+          children: [Text(text, style: TextStyle(color: fg, fontWeight: FontWeight.w500)), ?action]),
     );
   }
 }
@@ -204,7 +208,9 @@ class DataList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
-    final compact = isCompact(context) || constraints.maxWidth < 720, hasMenu = rows.any((r) => r.menu != null);
+    final hasMenu = rows.any((r) => r.menu != null);
+    final available = constraints.maxWidth - 40 - (hasMenu ? 44 : 0);
+    final compact = available < (cols.length >= 5 ? 800 : 630) * MediaQuery.textScalerOf(context).scale(1);
     const head = TextStyle(color: C.muted, fontSize: 13, fontWeight: FontWeight.w500);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (!compact)
@@ -356,7 +362,7 @@ class DateField extends StatelessWidget {
       if (d == null || !context.mounted) return;
       if (!time) return onChanged(d);
       final t = await showTimePicker(context: context, initialTime: value == null ? const TimeOfDay(hour: 17, minute: 0) : TimeOfDay.fromDateTime(value!));
-      if (t != null) onChanged(DateTime(d.year, d.month, d.day, t.hour, t.minute));
+      if (t != null && context.mounted) onChanged(DateTime(d.year, d.month, d.day, t.hour, t.minute));
     }
 
     final iso = value?.toIso8601String();
@@ -423,35 +429,63 @@ class _FormDialog extends StatefulWidget {
 
 class _FormDialogState extends State<_FormDialog> {
   String? error;
+  bool saving = false;
+  final scroll = ScrollController();
+
+  @override
+  void dispose() {
+    scroll.dispose();
+    super.dispose();
+  }
+
   Future<void> go() async {
-    setState(() => error = null);
+    if (saving) return;
+    FocusScope.of(context).unfocus();
+    setState(() { saving = true; error = null; });
     try {
       await widget.submit();
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) setState(() => error = errorText(e));
+      if (!mounted) return;
+      setState(() { saving = false; error = errorText(e); });
+      if (scroll.hasClients) scroll.jumpTo(0);
     }
   }
 
   @override
-  Widget build(BuildContext context) => Dialog(
-        insetPadding: const EdgeInsets.all(16),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 500),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Padding(padding: const EdgeInsets.fromLTRB(24, 22, 24, 12), child: Semantics(header: true, child: Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)))),
-            Flexible(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(24, 4, 24, 4), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widget.fields(setState)))),
-            if (error != null) Padding(padding: const EdgeInsets.fromLTRB(24, 8, 24, 0), child: Semantics(liveRegion: true, child: Banner2(error!, tone: Tone.red))),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-              child: Wrap(alignment: WrapAlignment.end, spacing: 10, runSpacing: 10, children: [
-                TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-                Act(widget.action, go, danger: widget.danger),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !saving,
+    child: Dialog(
+      insetPadding: const EdgeInsets.all(16),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Flexible(
+            child: SingleChildScrollView(
+              controller: scroll,
+              padding: const EdgeInsets.fromLTRB(24, 22, 24, 4),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Semantics(header: true, child: Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600))),
+                const SizedBox(height: 16),
+                if (error != null) Semantics(liveRegion: true, child: Banner2(error!, tone: Tone.red)),
+                AbsorbPointer(
+                  absorbing: saving,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widget.fields(setState)),
+                ),
               ]),
             ),
-          ]),
-        ),
-      );
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 4, children: [
+              TextButton(onPressed: saving ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
+              Act(widget.action, go, danger: widget.danger),
+            ]),
+          ),
+        ]),
+      ),
+    ),
+  );
 }
 
 Future<bool> confirm(BuildContext c, {required String title, required String text, required String action, required Future<void> Function() run}) =>

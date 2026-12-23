@@ -6,7 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-'));
-process.env.DATA_DIR ??= dir;
+process.env.DATA_DIR = dir;
+process.env.DATA_DRIVER = 'local';
+process.env.ADMIN_EMAIL = '';
 process.env.DEMO_DATA = 'true';
 let base, server, mod = {};
 const tokens = {};
@@ -346,4 +348,35 @@ test('changing a password signs out other sessions', async () => {
   assert.equal(r.status, 200);
   assert.equal((await call('old', 'GET', '/me')).status, 401);
   assert.equal((await login('other', 'tanvi.arora@nexus.edu', 'newpass123')).status, 200);
+});
+
+test('teachers can enroll only students in their own active classes', async () => {
+  const [cls] = (await call('t', 'GET', '/teacher/classes')).list;
+  const path = `/teacher/classes/${cls.id}/students`;
+  const data = { name: 'Test Student', rollNo: 'ENROLL01', email: 'NewStudent@nexus.edu' };
+  assert.equal((await call('s', 'POST', path, data)).status, 403);
+  assert.equal((await call('t2', 'POST', path, data)).status, 404);
+  const year = await mod.store.db.insert('years', { name: 'Archived', active: false });
+  const inactive = await mod.store.db.insert('classes', { yearId: year.id, teacherIds: cls.teacherIds });
+  assert.equal((await call('t', 'POST', `/teacher/classes/${inactive.id}/students`, data)).status, 409);
+  const bad = await call('t', 'POST', path, { ...data, password: 'short' });
+  assert.equal(bad.status, 400);
+  assert.match(bad.error, /8 to 100/);
+  const created = await call('t', 'POST', path, { ...data, role: 'admin', active: false, classId: inactive.id });
+  assert.equal(created.status, 200);
+  assert.ok(created.password.length >= 12);
+  const { user } = await login('new', created.email, created.password);
+  assert.equal(user.role, 'student');
+  assert.equal(user.className, cls.name);
+  const roster = (await call('t', 'GET', `/teacher/classes/${cls.id}`)).students;
+  const row = roster.find((r) => r.id === created.id);
+  assert.equal(row.email, 'newstudent@nexus.edu');
+  assert.equal(row.password, undefined);
+  assert.equal((await mod.store.db.get('users', created.id)).password, undefined);
+  assert.match((await call('t', 'POST', path, data)).error, /email|newstudent@nexus.edu/i);
+  const other = { ...data, email: 'another@nexus.edu', password: 'Custom-password7' };
+  assert.match((await call('t', 'POST', path, other)).error, /roll number/i);
+  const second = await call('t', 'POST', path, { ...other, rollNo: 'ENROLL02' });
+  assert.equal(second.password, other.password);
+  assert.equal((await login('another', other.email, other.password)).status, 200);
 });

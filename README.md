@@ -20,9 +20,13 @@ Open http://localhost:8080. Demo accounts (password `demo1234`):
 
 `npm run reset` deletes local data and restores the demo. `npm test` runs the test suite.
 
+## Add a student as a teacher
+
+Open **Classes**, choose the year, then select **Manage class** and **Add student**. Enter the student's name, email and roll number. Use the generated password, generate another, or enter your own. After saving, **Copy password** copies just the password. Share it privately before closing the dialog. Students can change it from their account menu. Only an administrator can reset a lost password.
+
 ## Use it for a real college
 
-1. Copy `server/.env.example` to `server/.env`. Set `DEMO_DATA=false`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
+1. Copy `server/.env.example` to `server/.env`. Set `DATA_DRIVER=local` for local storage, `DEMO_DATA=false`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 2. Run `npm run reset`, then `npm start`. The demo passwords are public, so never put the demo online with real students.
 3. As admin, add in this order: academic year, teachers, classes, subjects, students (or import a list).
 4. Serve it over HTTPS, through your host or a reverse proxy.
@@ -34,7 +38,7 @@ Local storage keeps everything in `server/data`; back that folder up. Run one se
 The Vercel Root Directory may be the repository root **or** `server` (the existing project uses `server`). Both contain Vercel configuration, the committed Flutter build in `public/`, and an `api/nexus.js` function forwarding to the same Express handler. Use Framework Preset Other and Node.js 22 or newer. Both roots support `npm run vercel-build` to verify the artifacts. No Flutter install is needed for the committed UI.
 
 In the existing NexusAssign Supabase project, run `server/supabase_schema.sql`
-in the SQL editor (idempotent; adds missing analysis columns and restricts
+in the SQL editor (idempotent; adds missing analysis columns, supports fractional marks and restricts
 all app tables to the server role). Keep the uploads bucket private. Do not run
 this schema in an unrelated project. The Node driver translates the schema's
 lowercase SQL identifiers to the app's camelCase properties.
@@ -109,7 +113,7 @@ The app reads whole collections for some overview pages, which suits a departmen
 
 ## Change the interface
 
-Edit `app/lib`, then run `./build-web.sh` (Flutter 3.50 or newer). It places the build in `server/public`.
+Edit `app/lib`, then run `./build-web.sh` (Flutter 3.50 or newer). It places the build in both `server/public` (local) and `public` (Vercel).
 
 ## How the similarity checks work
 

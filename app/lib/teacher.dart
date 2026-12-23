@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'admin.dart' show fetchList;
 import 'api.dart';
+import 'credentials.dart';
 import 'enrollment.dart';
 import 'format.dart';
 import 'theme.dart';
@@ -90,13 +90,14 @@ Future<void> createTeacherClass(BuildContext context, J? year) async {
     } finally { name.dispose(); }
   }
 class TeacherClasses extends StatefulWidget {
-  const TeacherClasses({super.key});
+  const TeacherClasses({super.key, this.initialLevel});
+  final int? initialLevel;
   @override
   State<TeacherClasses> createState() => _TeacherClassesState();
 }
 
 class _TeacherClassesState extends State<TeacherClasses> {
-  int level = 0;
+  late int level = widget.initialLevel ?? 0;
   @override
   Widget build(BuildContext context) => Load<(List<J>, J)>(
         fetch: () async => (await fetchList('/teacher/classes'), (await api.get('/teacher/class-setup')) as J),
@@ -180,33 +181,21 @@ class _TeacherClassState extends State<TeacherClass> {
 
   Future<void> addStudent(BuildContext context, J cls, Future<void> Function() reload) async {
     final name = TextEditingController(), mail = TextEditingController(), roll = TextEditingController();
+    final pass = TextEditingController(text: generatePassword());
     J? created;
     try {
       final ok = await showForm(context, title: 'Add student to ${cls['name']}', action: 'Add student', fields: (_) => [
-        const Text('The student is enrolled in this class and receives their own sign-in account.'),
         Field('Full name', name, autofocus: true),
         Field('Email address', mail, help: 'Used for sign-in.'),
         Field('Roll number', roll),
+        InitialPassword(pass),
       ], submit: () async {
-        created = await api.post('/teacher/classes/$id/students', {'name':name.text, 'email':mail.text, 'rollNo':roll.text});
+        created = await api.post('/teacher/classes/$id/students', {'name':name.text, 'email':mail.text, 'rollNo':roll.text, 'password':pass.text});
       });
       if (!ok || created == null || !context.mounted) return;
-      final r = created!;
-      await showDialog<void>(context: context, barrierDismissible: false, builder: (c) => AlertDialog(
-        title: const Text('Student added'),
-        content: SelectionArea(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Share these temporary sign-in details privately. They are shown only once.'),
-          const SizedBox(height: 14),
-          Two('${r['name']}', '${r['email']}\nPassword: ${r['password']}'),
-        ])),
-        actions: [
-          TextButton(onPressed: () async { await Clipboard.setData(ClipboardData(text: '${r['email']}\n${r['password']}')); if (c.mounted) toast(c, 'Copied.'); }, child: const Text('Copy details')),
-          FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Done')),
-        ],
-      ));
-      await reload();
+      await Future.wait([reload(), showPasswords(context, [created!])]);
     } finally {
-      name.dispose(); mail.dispose(); roll.dispose();
+      name.dispose(); mail.dispose(); roll.dispose(); pass.dispose();
     }
   }
 
@@ -240,7 +229,7 @@ class _TeacherClassState extends State<TeacherClass> {
         builder: (context, c, reload) {
           final subjects = List<J>.from(c['subjects']), students = List<J>.from(c['students']), work = List<J>.from(c['assignments']);
           final shown = students.where((s) => '${s['name']} ${s['email']} ${s['rollNo']}'.toLowerCase().contains(studentQuery)).toList();
-          return PageBody(above: BackLink('Classes', () => context.go('/teacher/classes')), title: c['name'], subtitle: '${levelName(c['level'])}, ${c['yearName']}', actions: [
+          return PageBody(above: BackLink('Classes', () => context.go('/teacher/classes?year=${c['level']}')), title: c['name'], subtitle: '${levelName(c['level'])}, ${c['yearName']}', actions: [
             if (c['canAddStudents'] == true) FilledButton.icon(onPressed: () => addStudent(context, c, reload), icon: const Icon(Icons.person_add_outlined), label: const Text('Add student')),
           ], children: [
             Panel(title: 'Students (${students.length})', child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

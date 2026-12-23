@@ -54,7 +54,7 @@ class Api {
     dynamic body;
     try { body = jsonDecode(utf8.decode(res.bodyBytes)); } catch (_) {}
     if (res.statusCode < 300 && body != null) return body;
-    if (res.statusCode == 401 && token != null) session.end(expired: true);
+    if (res.statusCode == 401 && token != null && token == session.token) session.end(expired: true);
     throw ApiError(body is Map && body['error'] is String ? body['error'] : 'The server did not respond as expected. Please try again.', res.statusCode);
   }
 
@@ -70,6 +70,7 @@ class Session extends ChangeNotifier {
   bool ready = false, expired = false;
   String? startError;
   List<J> notifications = [];
+  int _notificationRequest = 0;
 
   String get role => user?['role'] ?? '';
   int get unread => notifications.where((n) => n['read'] != true).length;
@@ -111,16 +112,18 @@ class Session extends ChangeNotifier {
 
   Future<void> refreshNotifications() async {
     if (user == null) return;
+    final request = ++_notificationRequest;
     final who = user!['id'];
     try {
       final list = List<J>.from(await api.get('/notifications'));
-      if (user?['id'] == who) { notifications = list; notifyListeners(); }
+      if (request == _notificationRequest && user?['id'] == who) { notifications = list; notifyListeners(); }
     } catch (_) {/* the next poll tries again */}
   }
 
   Future<void> markRead([String? id]) async {
+    ++_notificationRequest;
     for (final n in notifications) { if (id == null || n['id'] == id) n['read'] = true; }
     notifyListeners();
-    try { await api.post('/notifications/read', id == null ? {} : {'id': id}); } catch (_) {}
+    try { await api.post('/notifications/read', id == null ? {} : {'id': id}); } catch (_) { await refreshNotifications(); }
   }
 }

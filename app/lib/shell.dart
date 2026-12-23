@@ -17,7 +17,7 @@ class Wordmark extends StatelessWidget {
   const Wordmark({super.key, this.size = 19});
   final double size;
   @override
-  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [LogoMark(size: size * 1.5), SizedBox(width: size * .5), Text('NexusAssign', style: TextStyle(fontSize: size, fontWeight: FontWeight.w700, letterSpacing: -0.3))]);
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [LogoMark(size: size * 1.5), SizedBox(width: size * .5), Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text('NexusAssign', style: TextStyle(fontSize: size, fontWeight: FontWeight.w700, letterSpacing: -0.3))))]);
 }
 
 class Shell extends StatefulWidget {
@@ -139,14 +139,14 @@ class _Notifications extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(24, 14, 10, 8),
                 child: Row(children: [
                   const Expanded(child: Text('Notifications', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600))),
-                  if (session.unread > 0) TextButton(onPressed: session.markRead, child: const Text('Mark all read')),
                   IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close, size: 20)),
                 ]),
               ),
+              if (session.unread > 0) Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(left: 12), child: TextButton(onPressed: session.markRead, child: const Text('Mark all read')))),
               const Divider(height: 1),
-              if (session.notifications.isEmpty) const Notice(title: 'Nothing yet', text: 'New assignments, reminders and marks will appear here.'),
               Flexible(
                 child: ListView(shrinkWrap: true, children: [
+                  if (session.notifications.isEmpty) const Notice(title: 'Nothing yet', text: 'New assignments, reminders and marks will appear here.'),
                   for (final n in session.notifications)
                     InkWell(
                       onTap: () {

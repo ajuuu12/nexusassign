@@ -18,6 +18,13 @@ class _LoginPageState extends State<LoginPage> {
   String? error;
   bool busy = false;
 
+  @override
+  void dispose() {
+    email.dispose();
+    pass.dispose();
+    super.dispose();
+  }
+
   Future<void> go() async {
     if (busy) return;
     if (email.text.trim().isEmpty || pass.text.isEmpty) return setState(() => error = 'Enter your email and password.');

@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'api.dart';
 import 'enrollment.dart';
+import 'credentials.dart';
 import 'format.dart';
 import 'platform.dart';
 import 'theme.dart';
@@ -30,8 +30,8 @@ class AdminOverview extends StatelessWidget {
           final levels = List<J>.from(d['levels']), top = levels.fold<num>(1, (m, l) => l['students'] > m ? l['students'] : m);
           final years = Panel(title: 'Students by year', child: Column(children: [
             for (final l in levels)
-              Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Column(children: [
-                Row(children: [Expanded(child: Text(levelName(l['level']), style: const TextStyle(fontWeight: FontWeight.w600))), Text('${count(l['students'], 'student')} in ${count(l['classes'], 'class', 'classes')}', style: const TextStyle(color: C.muted))]),
+              Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Wrap(alignment: WrapAlignment.spaceBetween, spacing: 8, children: [Text(levelName(l['level']), style: const TextStyle(fontWeight: FontWeight.w600)), Text('${count(l['students'], 'student')} in ${count(l['classes'], 'class', 'classes')}', style: const TextStyle(color: C.muted))]),
                 const SizedBox(height: 8), Bar(l['students'] / top, color: C.level(l['level']).$1.withValues(alpha: .75), height: 10),
               ])),
           ]));
@@ -63,7 +63,7 @@ class _PeoplePageState extends State<PeoplePage> {
   bool get student => widget.role == 'student';
 
   Future<void> edit(J? u, List<J> classes, Future<void> Function() reload) async {
-    final name = TextEditingController(text: u?['name']), email = TextEditingController(text: u?['email']), roll = TextEditingController(text: u?['rollNo']), dept = TextEditingController(text: u?['department']), pass = TextEditingController();
+    final name = TextEditingController(text: u?['name']), email = TextEditingController(text: u?['email']), roll = TextEditingController(text: u?['rollNo']), dept = TextEditingController(text: u?['department']), pass = TextEditingController(text: u == null ? generatePassword() : null);
     String? classId = u?['classId'] ?? (cls.isEmpty || cls == 'none' ? null : cls);
     bool active = u?['active'] ?? true;
     J? made;
@@ -71,40 +71,17 @@ class _PeoplePageState extends State<PeoplePage> {
       Field('Full name', name, autofocus: true),
       Field('Email', email, help: 'Used to sign in.'),
       if (student) Field('Roll number', roll),
-      if (student) Pick<String>('Class', value: classId, hint: 'No class yet', options: {for (final c in classes) c['id']: '${c['name']} (${levelName(c['level'])}, ${c['yearName']})'}, onChanged: (v) => set(() => classId = v)),
+      if (student) Pick<String>('Class', value: classId ?? '', options: {'': 'No class yet', for (final c in classes) c['id']: '${c['name']} (${levelName(c['level'])}, ${c['yearName']})'}, onChanged: (v) => set(() => classId = v)),
       if (!student) Field('Department', dept, help: 'Optional'),
-      if (u == null) Field('Password', pass, help: 'Leave empty to create a temporary password. You will see it once.'),
+      if (u == null) InitialPassword(pass),
       if (u != null) SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Account active'), subtitle: const Text('Inactive people cannot sign in.', style: TextStyle(color: C.muted, fontSize: 13)), value: active, onChanged: (v) => set(() => active = v)),
     ], submit: () async {
       final body = {'role': widget.role, 'name': name.text, 'email': email.text, 'rollNo': roll.text, 'classId': classId, 'department': dept.text, 'active': active, if (pass.text.isNotEmpty) 'password': pass.text};
       if (u == null) { made = await api.post('/admin/users', body); } else { await api.put('/admin/users/${u['id']}', body); }
     });
     if (!ok) return;
-    await reload();
-    if (mounted && made != null) await showPasswords([{'name': name.text, ...made!}]);
+    await Future.wait([reload(), if (mounted && made != null) showPasswords(context, [{'name': name.text.trim(), ...made!}])]);
   }
-
-  Future<void> showPasswords(List<J> rows) => showDialog(
-        context: context, barrierDismissible: false,
-        builder: (c) => AlertDialog(
-          title: const Text('Sign-in details', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-          content: SizedBox(
-            width: 460,
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Passwords are shown only now. Save them before closing.'),
-              const SizedBox(height: 14),
-              Flexible(child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                for (final r in rows) Padding(padding: const EdgeInsets.only(bottom: 12), child: SelectionArea(child: Two('${r['name']}', '${r['email']}\nPassword: ${r['password']}'))),
-              ]))),
-            ]),
-          ),
-          actions: [
-            TextButton(onPressed: () async { await Clipboard.setData(ClipboardData(text: rows.map((r) => '${r['name']}\t${r['email']}\t${r['password']}').join('\n'))); if (c.mounted) toast(c, 'Copied.'); }, child: const Text('Copy')),
-            if (rows.length > 1) TextButton(onPressed: () => saveText('sign-in details.csv', 'Name,Email,Password\n${rows.map((r) => '"${'${r['name']}'.replaceAll('"', '""')}",${r['email']},${r['password']}').join('\n')}'), child: const Text('Download CSV')),
-            FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Done')),
-          ],
-        ),
-      );
 
   Future<void> import(List<J> classes, Future<void> Function() reload) async {
     String? classId = cls.isEmpty || cls == 'none' ? null : cls;
@@ -119,8 +96,7 @@ class _PeoplePageState extends State<PeoplePage> {
       })),
     ], submit: () async { made = List<J>.from((await api.post('/admin/students/import', {'classId': classId, 'text': text.text}))['created']); });
     if (!ok) return;
-    await reload();
-    if (mounted) await showPasswords(made);
+    await Future.wait([reload(), if (mounted) showPasswords(context, made)]);
   }
 
   @override
@@ -133,7 +109,7 @@ class _PeoplePageState extends State<PeoplePage> {
                 'Edit': () => edit(u, classes, reload),
                 'Reset password': () async {
                   J? r;
-                  if (await showForm(context, title: 'Reset password for ${u['name']}?', action: 'Reset password', fields: (_) => [const Text('A new temporary password is created and the person is signed out everywhere.'), const SizedBox(height: 8)], submit: () async => r = await api.post('/admin/users/${u['id']}/reset-password'))) await showPasswords([{'name': u['name'], ...r!}]);
+                  if (await showForm(context, title: 'Reset password for ${u['name']}?', action: 'Reset password', fields: (_) => [const Text('A new temporary password is created and the person is signed out everywhere.'), const SizedBox(height: 8)], submit: () async => r = await api.post('/admin/users/${u['id']}/reset-password')) && context.mounted) await showPasswords(context, [{'name': u['name'], ...r!}]);
                 },
                 'Delete ${widget.role}': () async {
                   if (await confirm(context, title: 'Delete ${u['name']}?', text: student ? 'All of this student\'s submissions, marks and requests are deleted too. To only block sign-in, edit the student and switch the account off.' : 'This cannot be undone.', action: 'Delete ${widget.role}', run: () => api.delete('/admin/users/${u['id']}'))) reload();
@@ -145,7 +121,7 @@ class _PeoplePageState extends State<PeoplePage> {
             children: [
               if (student && session.config['studentRegistration'] == true) EnrollmentPanel(role: 'admin', refreshPage: reload),
               Wrap(spacing: 12, runSpacing: 12, children: [
-                SearchBox(hint: 'Search by name, email${student ? ' or roll number' : ''}', onChanged: (v) => setState(() => q = v.trim().toLowerCase())),
+                SearchBox(hint: student ? 'Name, email or roll number' : 'Search by name or email', onChanged: (v) => setState(() => q = v.trim().toLowerCase())),
                 if (student) SizedBox(width: isCompact(context) ? double.infinity : 230, child: _Filter(value: cls, options: {'': 'All classes', for (final c in classes) c['id']: c['name'], 'none': 'No class'}, onChanged: (v) => setState(() => cls = v))),
               ]),
               const SizedBox(height: 16),
@@ -221,7 +197,7 @@ class ClassesPage extends StatelessWidget {
                 padding: EdgeInsets.zero,
                 child: classes.isEmpty
                     ? const Notice(title: 'No classes yet', text: 'A class is one batch, such as BCA 1-A.')
-                    : DataList(cols: const [Col('Class', flex: 3), Col('Year of study'), Col('Teachers', flex: 3), Col('Students', flex: 1), Col('Subjects', flex: 1)], rows: [
+                    : DataList(cols: const [Col('Class', flex: 4), Col('Year of study', flex: 3), Col('Teachers', flex: 5), Col('Students'), Col('Subjects')], rows: [
                         for (final c in classes)
                           RowItem([
                             Two(c['name'], c['yearName']), LevelTag(c['level']),

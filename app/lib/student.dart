@@ -20,8 +20,8 @@ import 'widgets.dart';
 String latePolicy(J a) {
   final g = a['graceHours'] as num, per = a['penaltyPerDay'] as num, max = a['maxPenaltyPct'] as num;
   final grace = g > 0 ? 'Work handed in within ${count(g, 'hour')} after the deadline has no penalty. ' : '';
-  if (a['acceptLate'] != true) return '${grace}After that the assignment closes.';
-  if (per == 0) return '${grace}Late work is accepted without a penalty.';
+  if (a['acceptLate'] != true) return g == 0 ? 'Submissions close at the deadline.' : '${grace}After that the assignment closes.';
+  if (per == 0 || max == 0) return '${grace}Late work is accepted without a penalty.';
   return '$grace${g > 0 ? 'After that' : 'After the deadline'}, each day late takes off ${mark(per)}% of the marks awarded, up to ${mark(max)}%.';
 }
 
@@ -99,10 +99,21 @@ class _StudentAssignmentState extends State<StudentAssignment> {
   final comment = TextEditingController();
   bool replacing = false;
   late final Timer tick;
+  VoidCallback? refresh;
+
   @override
-  void initState() { super.initState(); tick = Timer.periodic(const Duration(seconds: 30), (_) => setState(() {})); }
+  void initState() {
+    super.initState();
+    // Refresh the server's submission rules when a deadline or penalty changes.
+    tick = Timer.periodic(const Duration(seconds: 30), (_) => refresh?.call());
+  }
+
   @override
-  void dispose() { tick.cancel(); super.dispose(); }
+  void dispose() {
+    tick.cancel();
+    comment.dispose();
+    super.dispose();
+  }
 
   Future<void> askMoreTime(J a, Future<void> Function() reload) async {
     final due = local(a['dueAt']), from = due.isAfter(DateTime.now()) ? due : DateTime.now(), reason = TextEditingController();
@@ -110,7 +121,7 @@ class _StudentAssignmentState extends State<StudentAssignment> {
     if (await showForm(context, title: 'Ask for more time', action: 'Send request', fields: (set) => [
       Text('Current deadline: ${when(a['dueAt'])}', style: const TextStyle(color: C.muted)), const SizedBox(height: 14),
       DateField('New deadline', value: to, time: true, first: from, onChanged: (v) => set(() => to = v)),
-      Field('Reason', reason, lines: 3, help: '${a['teacherName']} will read this and decide.'),
+      Field('Reason', reason, lines: 3, help: 'Write at least 10 characters for ${a['teacherName']} to review.'),
     ], submit: () async {
       if (to == null) throw ApiError('Choose the new deadline you need.');
       await api.post('/student/assignments/${a['id']}/extension', {'requestedDueAt': to!.toUtc().toIso8601String(), 'reason': reason.text});
@@ -123,13 +134,25 @@ class _StudentAssignmentState extends State<StudentAssignment> {
         fetch: () async => await api.get('/student/assignments/${widget.id}'),
         builder: (context, a, reload) {
           final sub = a['submission'] as J?, exts = List<J>.from(a['extensions']), refs = List<J>.from(a['files']);
+          refresh = () {
+            final now = DateTime.now();
+            final timing = a['now'];
+            final elapsed = now.difference(local(a['graceEndsAt']));
+            if (timing['timing'] == 'on_time' && now.isAfter(local(a['dueAt'])) ||
+                timing['timing'] == 'grace' && elapsed > Duration.zero ||
+                timing['timing'] == 'late' && elapsed.inDays >= timing['daysLate']) {
+              reload();
+            } else {
+              setState(() {});
+            }
+          };
           final (label, tone) = studentState(a);
           final side = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (sub?['marks'] != null) _marks(a, sub!),
             if (sub != null) _submitted(a, sub, reload),
             if (a['closed'] == true && sub == null) const Panel(title: 'Your work', child: Text('This assignment is closed. You did not submit anything before it closed.')),
-            if (a['closed'] != true && (sub == null || replacing)) _submit(a, sub, reload),
-            if (sub == null && a['closed'] != true || exts.isNotEmpty) _extension(a, sub, exts, reload),
+            if (a['closed'] != true && sub?['marks'] == null && (sub == null || replacing)) _submit(a, sub, reload),
+            if (sub == null || exts.isNotEmpty) _extension(a, sub, exts, reload),
           ]);
           final main = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Panel(title: 'Instructions', child: SelectionArea(child: Text('${a['instructions']}'.isEmpty ? 'No written instructions.' : '${a['instructions']}', style: Theme.of(context).textTheme.bodyLarge))),
@@ -174,9 +197,9 @@ class _StudentAssignmentState extends State<StudentAssignment> {
           for (final f in List<J>.from(s['files'])) FileRow(f),
           const SizedBox(height: 4),
           Text('Submitted ${when(s['submittedAt'])}${s['version'] > 1 ? ' (version ${s['version']})' : ''}', style: const TextStyle(color: C.muted)),
-          Text(switch (s['timing']) { 'late' => '${count(s['daysLate'], 'day')} late. Penalty: ${mark(s['penaltyPct'])}%.', 'grace' => 'Submitted in the grace period, no penalty.', _ => 'Submitted on time.' }, style: TextStyle(color: s['timing'] == 'late' ? C.red : C.muted)),
+          Text(switch (s['timing']) { 'late' => '${count(s['daysLate'], 'day')} late. ${s['waived'] == true ? 'Penalty waived.' : 'Penalty: ${mark(s['penaltyPct'])}%.'}', 'grace' => 'Submitted in the grace period, no penalty.', _ => 'Submitted on time.' }, style: TextStyle(color: s['timing'] == 'late' ? C.red : C.muted)),
           if ('${s['comment']}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Your comment: ${s['comment']}')),
-          if (s['marks'] == null && a['closed'] != true && !replacing) Padding(padding: const EdgeInsets.only(top: 14), child: Align(alignment: Alignment.centerLeft, child: OutlinedButton(onPressed: () => setState(() => replacing = true), child: const Text('Replace files')))),
+          if (s['marks'] == null && a['closed'] != true && !replacing) Padding(padding: const EdgeInsets.only(top: 14), child: Align(alignment: Alignment.centerLeft, child: OutlinedButton(onPressed: () => setState(() { comment.text = s['comment'] ?? ''; replacing = true; }), child: const Text('Replace files')))),
         ]),
       );
 
@@ -185,7 +208,7 @@ class _StudentAssignmentState extends State<StudentAssignment> {
     return Panel(
       title: sub == null ? 'Submit your work' : 'Replace your work',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (now['timing'] == 'late') Banner2('The deadline has passed. Submitting now costs ${mark(now['penaltyPct'])}% of your marks.', tone: Tone.red),
+        if (now['timing'] == 'late' && now['penaltyPct'] > 0) Banner2('The deadline has passed. Submitting now costs ${mark(now['penaltyPct'])}% of your marks.', tone: Tone.red),
         if (now['timing'] == 'grace') Banner2('The deadline has passed, but there is no penalty until ${when(now['graceEndsAt'])}.'),
         if (sub != null) const Banner2('New files replace everything you submitted before, and the submission time changes to now.'),
         Text(types.isEmpty ? 'Most file types are accepted, up to ${session.config['maxFileMb']} MB each.' : 'Accepted: ${types.join(', ')}. Up to ${session.config['maxFileMb']} MB each.', style: const TextStyle(color: C.muted)),
@@ -196,6 +219,7 @@ class _StudentAssignmentState extends State<StudentAssignment> {
         Wrap(spacing: 10, runSpacing: 10, children: [
           Act(sub == null ? 'Submit' : 'Replace files', files.isEmpty ? null : () async {
             await api.upload('POST', '/student/assignments/${a['id']}/submit', {'comment': comment.text}, files);
+            if (!mounted) return;
             files = []; replacing = false; comment.clear();
             await reload();
             if (mounted) { setState(() {}); toast(context, 'Submitted. Your teacher can now see your work.'); }
@@ -233,7 +257,7 @@ class _NextUp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(a['state'] == 'pending' ? 'Next deadline, ${relative(a['dueAt'])}' : 'Overdue', style: const TextStyle(color: C.primary, fontWeight: FontWeight.w600)), const SizedBox(height: 4),
+      Text(a['state'] == 'pending' ? 'Next deadline, ${relative(a['dueAt'])}' : studentState(a).$1, style: const TextStyle(color: C.primary, fontWeight: FontWeight.w600)), const SizedBox(height: 4),
       Text('${a['title']}', style: const TextStyle(fontSize: 21, height: 1.3, fontWeight: FontWeight.w600)), const SizedBox(height: 2),
       Text('${a['subjectName']}. Due ${when(a['dueAt'])}. ${mark(a['maxMarks'])} marks.'),
     ]);

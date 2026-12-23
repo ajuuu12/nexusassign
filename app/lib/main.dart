@@ -23,7 +23,7 @@ void main() {
 }
 
 GoRoute _page(String path, Widget Function(GoRouterState s) build) =>
-    GoRoute(path: path, pageBuilder: (_, s) => NoTransitionPage(key: ValueKey(s.uri.path), child: build(s)));
+    GoRoute(path: path, pageBuilder: (_, s) => NoTransitionPage(key: ValueKey(s.uri.toString()), child: build(s)));
 
 // Only a local student-assignment path may survive sign-in. Never redirect
 // to an arbitrary URL or expose assignment content without the student's auth.
@@ -60,8 +60,11 @@ final _router = GoRouter(
         _page('/admin/subjects', (_) => const SubjectsPage()),
         _page('/admin/years', (_) => const YearsPage()),
         _page('/teacher', (_) => const TeacherOverview()),
-        _page('/teacher/classes', (_) => const TeacherClasses()),
         _page('/teacher/students', (_) => const TeacherStudents()),
+        _page('/teacher/classes', (s) {
+          final level = int.tryParse(s.uri.queryParameters['year'] ?? '');
+          return TeacherClasses(initialLevel: const [1, 2, 3].contains(level) ? level : null);
+        }),
         _page('/teacher/classes/:id', (s) => TeacherClass(s.pathParameters['id']!)),
         _page('/teacher/assignments', (_) => const TeacherAssignments()),
         _page('/teacher/assignments/new', (s) => AssignmentForm(subjectId: s.uri.queryParameters['subject'])),

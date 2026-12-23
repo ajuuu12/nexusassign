@@ -106,7 +106,7 @@ class Tile extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 16, 18),
             child: Row(children: [
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(value, style: TextStyle(fontSize: 32, height: 1.15, fontWeight: FontWeight.w600, color: colors.$1)), const SizedBox(height: 2),
                 Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
               ])),
@@ -125,8 +125,23 @@ class Tiles extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 22),
         child: LayoutBuilder(builder: (_, b) {
-          final n = b.maxWidth >= 700 ? children.length : (children.length.isEven ? 2 : 1), w = (b.maxWidth - 16 * (n - 1)) / n;
-          return Wrap(spacing: 16, runSpacing: 12, children: [for (final c in children) SizedBox(width: w.floorToDouble(), child: c)]);
+          final minWidth = children.length == 3 ? 218 : 155;
+          final n = b.maxWidth >= (minWidth + 16) * children.length - 16
+              ? children.length
+              : (children.length.isEven && b.maxWidth >= 326 ? 2 : 1);
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (var i = 0; i < children.length; i += n) ...[
+              if (i > 0) const SizedBox(height: 12),
+              if (n == 1) children[i] else IntrinsicHeight(
+                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  for (var j = 0; j < n; j++) ...[
+                    if (j > 0) const SizedBox(width: 16),
+                    Expanded(child: children[i + j]),
+                  ],
+                ]),
+              ),
+            ],
+          ]);
         }),
       );
 }

@@ -67,7 +67,26 @@ class _AssignmentPageState extends State<AssignmentPage> with SingleTickerProvid
             RowMenu({'Delete assignment': () async { if (await confirm(context, title: 'Delete "${a['title']}"?', text: 'All submissions, marks and feedback for this assignment are deleted too. This cannot be undone.', action: 'Delete assignment', run: () => api.delete('/teacher/assignments/${a['id']}')) && context.mounted) context.go('/teacher/assignments'); }}),
           ],
           children: [
-            TabBar(controller: tabs, isScrollable: true, tabAlignment: TabAlignment.start, tabs: [Tab(text: 'Submissions (${a['submitted']} of ${a['total']})'), Tab(text: a['flags'] > 0 ? 'Similarity (${a['flags']} open)' : 'Similarity'), const Tab(text: 'Details')]),
+            LayoutBuilder(builder: (context, bounds) {
+              final small = bounds.maxWidth < 550;
+              return TabBar(
+                controller: tabs,
+                isScrollable: !small,
+                tabAlignment: small ? TabAlignment.fill : TabAlignment.start,
+                labelStyle: small ? const TextStyle(fontFamily: 'Plex', fontSize: 13, fontWeight: FontWeight.w600) : null,
+                labelPadding: small ? const EdgeInsets.symmetric(horizontal: 3) : null,
+                tabs: [
+                  Tab(text: small ? 'Submissions' : 'Submissions (${a['submitted']} of ${a['total']})'),
+                  Tab(text: small || a['flags'] == 0 ? 'Similarity' : 'Similarity (${a['flags']} open)'),
+                  const Tab(text: 'Details'),
+                ],
+              );
+            }),
+            if (MediaQuery.sizeOf(context).width < 582)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text("${a['submitted']} of ${a['total']} submitted · ${count(a['flags'], 'open flag')}", style: const TextStyle(color: C.muted)),
+              ),
             const SizedBox(height: 18),
             switch (tabs.index) { 0 => _submissions(a, reload), 1 => PairsPanel(assignmentId: a['id']), _ => _details(a) },
           ],
@@ -87,7 +106,8 @@ class _AssignmentPageState extends State<AssignmentPage> with SingleTickerProvid
       Panel(
         padding: EdgeInsets.zero,
         child: shown.isEmpty
-            ? Notice(title: all.isEmpty ? 'No students in this class' : 'Nobody here', text: all.isEmpty ? 'Open Classes to enroll students.' : 'No student matches this filter.')
+            ? Notice(title: all.isEmpty ? 'No students in this class' : 'Nobody here', text: all.isEmpty ? 'Open the class to add students.' : 'No student matches this filter.',
+                action: all.isEmpty ? OutlinedButton(onPressed: () => context.go('/teacher/classes/${a['classId']}'), child: const Text('Open class')) : null)
             : DataList(cols: const [Col('Student', flex: 4), Col('Status', flex: 2), Col('Submitted', flex: 4), Col('Marks', flex: 2), Col('Action', flex: 3)], rows: [
                 for (final r in shown)
                   RowItem(onTap: r['submission'] == null ? null : () => context.go('/teacher/assignments/${a['id']}/student/${r['studentId']}'), [
@@ -159,7 +179,7 @@ class _GradePageState extends State<GradePage> {
                 const SizedBox(height: 8),
               ],
               Field('Feedback', feedback, lines: 5),
-              if (given != null) Padding(padding: const EdgeInsets.only(bottom: 14), child: Text('Final marks: ${mark((given * (100 - cut)).round() / 100)} / ${mark(a['maxMarks'])}${cut > 0 ? ' (after ${mark(cut)}% late penalty)' : ''}', style: const TextStyle(fontWeight: FontWeight.w600))),
+              if (given != null && given.isFinite && given <= a['maxMarks']) Padding(padding: const EdgeInsets.only(bottom: 14), child: Text('Final marks: ${mark((given * (100 - cut)).round() / 100)} / ${mark(a['maxMarks'])}${cut > 0 ? ' (after ${mark(cut)}% late penalty)' : ''}', style: const TextStyle(fontWeight: FontWeight.w600))),
               if (error != null) Semantics(liveRegion: true, child: Banner2(error!, tone: Tone.red)),
               Wrap(spacing: 10, runSpacing: 10, children: [
                 Act(s['marks'] == null ? 'Release marks' : 'Update marks', given == null ? null : () async {
