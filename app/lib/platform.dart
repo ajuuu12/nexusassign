@@ -10,6 +10,8 @@ class PickedFile {
   String get ext => name.contains('.') ? name.split('.').last.toLowerCase() : '';
 }
 
+bool pageVisible() => !web.document.hidden;
+
 String? readSetting(String key) {
   try { return web.window.localStorage.getItem(key); } catch (_) { return null; }
 }

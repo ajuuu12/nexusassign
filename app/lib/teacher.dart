@@ -133,12 +133,14 @@ class _TeacherStudentsState extends State<TeacherStudents> {
   String query = '', selected = '';
   @override
   Widget build(BuildContext context) => Load<(List<J>, J)>(
+    autoRefresh: const Duration(seconds: 30),
     fetch: () async { final r = await Future.wait([fetchList('/teacher/students'), api.get('/teacher/class-setup')]); return (r[0] as List<J>, r[1] as J); },
     builder: (context, pair, reload) {
       final (all, setup) = pair;
       final year = setup['year'] as J?;
       final total = all.fold<int>(0, (n, c) => n + (c['students'] as List).length);
       return PageBody(title: 'Students', subtitle: '$total students in your classes', actions: [
+        IconButton(onPressed: reload, tooltip: 'Refresh roster', icon: const Icon(Icons.refresh)),
         FilledButton.icon(onPressed: year == null ? null : () => createTeacherClass(context, year), icon: const Icon(Icons.add), label: const Text('Create class')),
         OutlinedButton.icon(onPressed: () => context.go('/teacher/classes'), icon: const Icon(Icons.person_add_outlined), label: const Text('Add or manage students')),
       ], children: [
@@ -210,7 +212,7 @@ class _TeacherClassState extends State<TeacherClass> {
   }
 
   Future<void> removeStudent(BuildContext context, J student, Future<void> Function() reload) async {
-    if (await confirm(context, title: 'Remove ${student['name']} from this class?', text: 'Their sign-in account stays active. Students with submitted work or extension records must be moved by an administrator.', action: 'Remove from class', run: () => api.delete('/teacher/classes/$id/students/${student['id']}'))) await reload();
+    if (await confirm(context, title: 'Remove ${student['name']} from this class?', text: 'They will leave the active student roster in both dashboards and be signed out. Their account is retained under inactive / removed in Admin. Students with submitted work or extension records must be moved by an administrator.', action: 'Remove from class', run: () => api.delete('/teacher/classes/$id/students/${student['id']}'))) await reload();
   }
 
   Future<void> subject(BuildContext context, J? s, Future<void> Function() reload) async {
@@ -224,6 +226,7 @@ class _TeacherClassState extends State<TeacherClass> {
   @override
   Widget build(BuildContext context) => Load<J>(
         skeleton: SkeletonKind.detail,
+        autoRefresh: const Duration(seconds: 30),
         fetch: () async => await api.get('/teacher/classes/$id'),
         builder: (context, c, reload) {
           final subjects = List<J>.from(c['subjects']), students = List<J>.from(c['students']), work = List<J>.from(c['assignments']);

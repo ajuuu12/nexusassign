@@ -15,11 +15,11 @@ const exists = async (col, id, label) => (await db.get(col, id)) || (() => { thr
 
 r.get('/overview', h(async () => {
   const [users, classes, subjects, years, assignments, submissions] = await Promise.all(['users', 'classes', 'subjects', 'years', 'assignments', 'submissions'].map((c) => db.list(c)));
-  const students = users.filter((u) => u.role === 'student');
+  const students = users.filter((u) => u.role === 'student' && u.active);
   const year = years.find((y) => y.active);
   return {
     year: year?.name || null,
-    counts: { students: students.length, teachers: users.filter((u) => u.role === 'teacher').length, classes: classes.length, subjects: subjects.length, assignments: assignments.length, submissions: submissions.length },
+    counts: { students: students.filter(u=>u.classId).length, teachers: users.filter((u) => u.role === 'teacher' && u.active).length, classes: classes.length, subjects: subjects.length, assignments: assignments.length, submissions: submissions.length },
     levels: [1, 2, 3].map((l) => {
       const cs = classes.filter((c) => c.level === l && c.yearId === year?.id);
       return { level: l, classes: cs.length, students: students.filter((s) => cs.some((c) => c.id === s.classId)).length };
@@ -57,11 +57,16 @@ r.delete('/years/:id', h(async (req) => {
 r.get('/classes', h(async () => {
   const [classes, years, users, subjects] = await Promise.all([db.list('classes'), db.list('years'), db.list('users'), db.list('subjects')]);
   const y = byId(years), u = byId(users);
-  return classes.sort(by('level', 'name')).map((c) => ({ ...c, yearName: y.get(c.yearId)?.name || '', teachers: (c.teacherIds || []).map((i) => u.get(i)?.name).filter(Boolean), students: users.filter((s) => s.classId === c.id).length, subjects: subjects.filter((s) => s.classId === c.id).length }));
+  return classes.sort(by('level', 'name')).map((c) => ({ ...c, yearName: y.get(c.yearId)?.name || '', teachers: (c.teacherIds || []).map((i) => u.get(i)?.name).filter(Boolean), students: users.filter((s) => s.role === 'student' && s.active && s.classId === c.id).length, subjects: subjects.filter((s) => s.classId === c.id).length }));
 }));
 async function saveClass(body, id) {
   const c = { name: str(body.name, 'Class name', { max: 60 }), level: num(body.level, 'Year of study', 1, 3), yearId: (await must('years', body.yearId, 'academic year')).id, teacherIds: [] };
-  for (const t of new Set(Array.isArray(body.teacherIds) ? body.teacherIds : [])) { const u = await must('users', t, 'teacher'); if (u.role === 'teacher') c.teacherIds.push(u.id); }
+  const prior = id ? await db.get('classes',id) : null;
+  for (const t of new Set(Array.isArray(body.teacherIds) ? body.teacherIds : [])) {
+    const u = await must('users', t, 'teacher');
+    if (u.role !== 'teacher' || (!u.active && !prior?.teacherIds?.includes(t)) || ['pending','rejected'].includes(u.enrollmentStatus)) throw fail(400,'Choose an approved, active teacher.');
+    c.teacherIds.push(u.id);
+  }
   if ((await db.list('classes', { yearId: c.yearId })).some((x) => x.id !== id && x.name.toLowerCase() === c.name.toLowerCase())) throw fail(409, 'This academic year already has a class with that name.');
   if (id) {
     const lost = (await db.list('subjects', { classId: id })).find((s) => s.teacherId && !c.teacherIds.includes(s.teacherId));
@@ -86,7 +91,11 @@ r.get('/subjects', h(async () => {
 async function saveSubject(body, id) {
   const cls = await must('classes', body.classId, 'class');
   const s = { name: str(body.name, 'Subject name', { max: 80 }), code: str(body.code, 'Subject code', { max: 20 }).toUpperCase(), classId: cls.id, teacherId: null };
-  if (body.teacherId) { const t = await must('users', body.teacherId, 'teacher'); if (t.role !== 'teacher') throw fail(400, 'Choose a valid teacher.'); s.teacherId = t.id; }
+  if (body.teacherId) {
+    const t = await must('users', body.teacherId, 'teacher'), prior = id ? await db.get('subjects',id) : null;
+    if (t.role !== 'teacher' || (!t.active && prior?.teacherId !== t.id) || ['pending','rejected'].includes(t.enrollmentStatus)) throw fail(400, 'Choose an approved, active teacher.');
+    s.teacherId = t.id;
+  }
   if ((await db.list('subjects', { classId: cls.id })).some((x) => x.id !== id && x.code === s.code)) throw fail(409, 'This class already has a subject with that code.');
   if (id) {
     const old = await db.get('subjects', id), work = await db.list('assignments', { subjectId: id });
@@ -146,6 +155,7 @@ r.put('/users/:id', h(async (req) => {
   if (old.role === 'admin') throw fail(403, 'Administrator accounts cannot be edited here.');
   const u = await cleanUser(req.body, old.role, old.id);
   if (u.email !== old.email) await db.updateLoginEmail(old.id, u.email);
+  if (u.active !== old.active || (old.role==='student' && u.classId !== old.classId)) u.sessionV = (old.sessionV||0)+1;
   await db.update('users', old.id, u); return { ok: true };
 }));
 r.post('/users/:id/reset-password', h(async (req) => {
