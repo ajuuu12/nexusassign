@@ -40,6 +40,7 @@ export function createApp() {
   // The documented local server still serves Flutter (Vercel serves /public).
   if (process.env.VERCEL !== '1') {
     const web = path.join(ROOT, 'public');
+    app.use('/release', express.static(path.join(web, 'release'), { maxAge: '1y', immutable: true }));
     app.use(express.static(web));
     app.get(['/', '/login', '/admin', '/admin/*', '/teacher', '/teacher/*', '/student', '/student/*'],
       (req, res) => res.sendFile(path.join(web, 'index.html')));

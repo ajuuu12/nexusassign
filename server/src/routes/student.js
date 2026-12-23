@@ -31,12 +31,16 @@ r.get('/assignments', h(async (req) => {
 }));
 const load = async (user, id) => {
   const a = await studentAssignment(user, id);
-  const exts = await db.list('extensions', { assignmentId: a.id, studentId: user.id });
-  return { a, exts, sub: await db.get('submissions', `${a.id}_${user.id}`) };
+  const [exts, sub] = await Promise.all([db.list('extensions', { assignmentId: a.id, studentId: user.id }), db.get('submissions', `${a.id}_${user.id}`)]);
+  return { a, exts, sub };
 };
 r.get('/assignments/:id', h(async (req) => {
-  const { a, exts, sub } = await load(req.user, req.params.id);
-  return view(a, sub, exts, await db.get('subjects', a.subjectId), await db.get('users', a.teacherId));
+  const a = await studentAssignment(req.user, req.params.id);
+  const [exts, sub, subject, teacher] = await Promise.all([
+    db.list('extensions',{assignmentId:a.id,studentId:req.user.id}), db.get('submissions',`${a.id}_${req.user.id}`),
+    db.get('subjects',a.subjectId),db.get('users',a.teacherId),
+  ]);
+  return view(a, sub, exts, subject, teacher);
 }));
 
 const busy = new Set();

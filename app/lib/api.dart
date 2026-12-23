@@ -18,6 +18,8 @@ String errorText(Object e) => e is ApiError ? e.message : 'Something went wrong.
 final api = Api();
 final session = Session();
 
+Future<List<J>> fetchList(String path) async => List<J>.from(await api.get(path));
+
 class Api {
   final _client = http.Client();
 
@@ -80,8 +82,20 @@ class Session extends ChangeNotifier {
     ready = false;
     notifyListeners();
     try {
-      config = await api.get('/config');
-      if (token != null) user = await api.get('/me');
+      final startingToken = token;
+      // Configuration and the existing session are independent network requests.
+      // Do not trust a cached profile or skip server-side session verification.
+      await Future.wait<void>([
+        api.get('/config').then<void>((value) { config = value as J; }),
+        if (startingToken != null) () async {
+          try {
+            final profile = await api.get('/me');
+            if (token == startingToken) user = profile as J;
+          } on ApiError catch (e) {
+            if (e.status != 401) rethrow;
+          }
+        }(),
+      ]);
     } on ApiError catch (e) {
       if (e.status != 401) startError = e.message;
     }

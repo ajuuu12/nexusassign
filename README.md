@@ -134,3 +134,6 @@ Not compared: old .doc files, slides, spreadsheets, zip contents and pictures in
 - An approved extension moves the deadline for that student only.
 - Reminders appear in the app 24 hours and 3 hours before the deadline. No email or SMS is sent.
 - Students can replace files until the work is graded or closed.
+
+### Web loading performance
+The sign-in and shared shell load first; each role's dashboards, assignment editor and review screens load on demand. The release build places the JavaScript (including deferred modules) and both CanvasKit variants in content-hashed `public/release/` directories. Only these static assets get an immutable one-year cache; HTML/bootstrap revalidate and all API responses remain `no-store`. If a tab remains open across a deployment and an old module is no longer available, Reload app recovers while keeping the same login session. `build-web.sh` generates both deploy directories and the Vercel checks validate the versioned entry and renderer. Supabase reads are batched by owned class/assignment scope and independent reads run concurrently without caching authentication or student records.

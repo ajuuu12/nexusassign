@@ -10,3 +10,12 @@ export async function openStore() {
   else db = new LocalStore(config.dataDir);
   return db;
 }
+
+// Scope read-heavy lists without introducing an incompatible store contract.
+export async function listIn(collection, key, values, where = {}) {
+  const ids = [...new Set(values.filter(v => v != null))];
+  if (!ids.length) return [];
+  if (db.listIn) return db.listIn(collection, key, ids, where);
+  const scope = new Set(ids);
+  return (await db.list(collection, where)).filter(row => scope.has(row[key]));
+}

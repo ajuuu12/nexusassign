@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'admin.dart' show fetchList;
 import 'api.dart';
 import 'credentials.dart';
 import 'enrollment.dart';
@@ -100,7 +99,7 @@ class _TeacherClassesState extends State<TeacherClasses> {
   late int level = widget.initialLevel ?? 0;
   @override
   Widget build(BuildContext context) => Load<(List<J>, J)>(
-        fetch: () async => (await fetchList('/teacher/classes'), (await api.get('/teacher/class-setup')) as J),
+        fetch: () async { final r = await Future.wait([fetchList('/teacher/classes'), api.get('/teacher/class-setup')]); return (r[0] as List<J>, r[1] as J); },
         builder: (context, data, _) {
           final (all, setup) = data;
           final year = setup['year'] as J?;
@@ -134,7 +133,7 @@ class _TeacherStudentsState extends State<TeacherStudents> {
   String query = '', selected = '';
   @override
   Widget build(BuildContext context) => Load<(List<J>, J)>(
-    fetch: () async => (await fetchList('/teacher/students'), (await api.get('/teacher/class-setup')) as J),
+    fetch: () async { final r = await Future.wait([fetchList('/teacher/students'), api.get('/teacher/class-setup')]); return (r[0] as List<J>, r[1] as J); },
     builder: (context, pair, reload) {
       final (all, setup) = pair;
       final year = setup['year'] as J?;

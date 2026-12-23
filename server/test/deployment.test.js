@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -64,4 +64,16 @@ test('serverless deployment cannot use the local data directory or an absent ses
     catch (err) { console.log(err.message); }
   `], { cwd: path.resolve(import.meta.dirname,'..'), env: {...process.env, VERCEL:'1', DATA_DRIVER:'local', SESSION_SECRET:''} }).toString();
   assert.match(result, /local storage is not durable/);
+});
+
+test('only content-addressed public build assets receive long-lived caching; API is never cached', async () => {
+  const bootstrap = await readFile(path.resolve(import.meta.dirname,'../public/flutter_bootstrap.js'),'utf8');
+  const entry = bootstrap.match(/"mainJsPath":"(release\/[a-f0-9]{64}\/main\.dart\.js)"/)?.[1];
+  assert.ok(entry);
+  const asset = await fetch(base + '/' + entry);
+  assert.equal(asset.status,200);
+  assert.match(asset.headers.get('cache-control'),/max-age=31536000.*immutable/);
+  const config = await fetch(base + '/api/config');
+  assert.equal(config.headers.get('cache-control'),'no-store');
+  assert.doesNotMatch((await fetch(base + '/')).headers.get('cache-control') || '', /immutable/);
 });

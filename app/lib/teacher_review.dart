@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
-import 'admin.dart' show fetchList;
 import 'api.dart';
 import 'format.dart';
 import 'platform.dart';
-import 'student.dart' show latePolicy;
+import 'policy.dart';
 import 'theme.dart';
 import 'visuals.dart';
 import 'widgets.dart';

@@ -21,9 +21,18 @@ export function readToken(token) {
 
 export const requireUser = h(async (req, res, next) => {
   const p = readToken((req.headers.authorization || '').replace(/^Bearer /, ''));
-  const user = p?.uid && (await db.get('users', p.uid));
-  // sessionV changes when a password is changed, which signs out other devices
-  if (!user || !user.active || (user.sessionV || 0) !== p.v || (db.verifySession && !(await db.verifySession(user, p)))) throw fail(401, 'Your session has ended. Please sign in again.');
+  if (!p?.uid) throw fail(401, 'Your session has ended. Please sign in again.');
+  // The signed token's Auth ID can be checked in parallel with its DB profile.
+  // Neither check is skipped, cached, or trusted from a client-controlled field.
+  const parallel = typeof db.verifyTokenSession === 'function';
+  const [user, native] = await Promise.all([
+    db.get('users', p.uid),
+    parallel ? db.verifyTokenSession(p) : Promise.resolve(true),
+  ]);
+  // sessionV changes when a password is changed, which signs out other devices.
+  if (!user || !user.active || (user.sessionV || 0) !== p.v ||
+      (parallel ? !native || !user.authId || user.authId !== p.authId : db.verifySession && !(await db.verifySession(user, p))))
+    throw fail(401, 'Your session has ended. Please sign in again.');
   req.user = user;
   next();
 });

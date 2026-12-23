@@ -4,8 +4,9 @@ import { fail, str, email, password } from '../http.js';
 export const registrationAvailable = () => db.supportsRegistration === true;
 export async function openClasses() {
   if (!registrationAvailable()) return [];
-  const years = new Map((await db.list('years',{active:true})).map(y=>[y.id,y]));
-  return (await db.list('classes')).filter(c=>years.has(c.yearId)).map(c=>({id:c.id,name:c.name,level:c.level,yearName:years.get(c.yearId).name}))
+  const [yearRows, classes] = await Promise.all([db.list('years',{active:true}),db.list('classes')]);
+  const years = new Map(yearRows.map(y=>[y.id,y]));
+  return classes.filter(c=>years.has(c.yearId)).map(c=>({id:c.id,name:c.name,level:c.level,yearName:years.get(c.yearId).name}))
     .sort((a,b)=>a.level-b.level || a.name.localeCompare(b.name));
 }
 export async function registerStudent(body) {
@@ -30,8 +31,9 @@ export async function registerStudent(body) {
 }
 export async function pendingEnrollments(user) {
   if (!registrationAvailable()) return [];
-  const classes = new Map((await db.list('classes')).filter(c=>user.role==='admin'||c.teacherIds?.includes(user.id)).map(c=>[c.id,c]));
-  return (await db.list('users',{role:'student',enrollmentStatus:'pending',active:false})).filter(u=>classes.has(u.classId)).map(u=>({
+  const [classRows, pending] = await Promise.all([db.list('classes'),db.list('users',{role:'student',enrollmentStatus:'pending',active:false})]);
+  const classes = new Map(classRows.filter(c=>user.role==='admin'||c.teacherIds?.includes(user.id)).map(c=>[c.id,c]));
+  return pending.filter(u=>classes.has(u.classId)).map(u=>({
     id:u.id,name:u.name,email:u.email,rollNo:u.rollNo,classId:u.classId,className:classes.get(u.classId).name,requestedAt:u.createdAt,
   }));
 }
