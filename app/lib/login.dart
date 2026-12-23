@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'enrollment.dart';
 import 'shell.dart';
 import 'theme.dart';
 import 'visuals.dart';
@@ -66,6 +67,10 @@ class _LoginPageState extends State<LoginPage> {
                 if (error != null) Semantics(liveRegion: true, child: Banner2(error!, tone: Tone.red)),
                 const SizedBox(height: 4),
                 FilledButton(onPressed: busy ? null : go, style: FilledButton.styleFrom(minimumSize: const Size(44, 50)), child: Text(busy ? 'Signing in' : 'Sign in')), const SizedBox(height: 14),
+                if (session.config['studentRegistration'] == true) ...[
+                  Act('Create student account', () => showStudentRegistration(context), primary: false, icon: Icons.person_add_outlined),
+                  const SizedBox(height: 8),
+                ],
                 Text('Forgotten your password? Ask your college administrator to reset it.', style: Theme.of(context).textTheme.bodySmall),
                 if (session.config['demo'] == true) ...[
                   const Padding(padding: EdgeInsets.symmetric(vertical: 24), child: Divider(height: 1)),

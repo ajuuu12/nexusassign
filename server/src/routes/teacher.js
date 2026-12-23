@@ -12,7 +12,11 @@ import { queueAnalysis, submissionFeatures, ignoredText, snapshot, pairIsCurrent
 import { prepare, matchedRanges } from '../services/textsimilarity.js';
 import { makeToken, readToken } from '../auth.js';
 
+import { pendingEnrollments, decideEnrollment } from '../services/enrollment.js';
+
 const r = Router();
+r.get('/enrollments', h(req => pendingEnrollments(req.user)));
+r.post('/enrollments/:id', h(req => decideEnrollment(req.user, req.params.id, req.body?.decision)));
 
 async function myClasses(user) {
   const years = byId(await db.list('years'));
@@ -122,6 +126,7 @@ async function classStudent(user, classId, studentId) {
   if (!(await db.get('years', cls.yearId))?.active) throw fail(409, 'This academic year is no longer active.');
   const student = await db.get('users', studentId);
   if (!student || student.role !== 'student' || student.classId !== cls.id) throw fail(404, 'Student not found in this class.');
+  if (['pending','rejected'].includes(student.enrollmentStatus)) throw fail(409, 'Use the enrollment approval queue for this student.');
   return student;
 }
 r.put('/classes/:id/students/:studentId', h(async req => {

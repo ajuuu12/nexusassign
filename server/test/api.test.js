@@ -140,6 +140,41 @@ test('teacher creates a class and sees only their own student directory', async 
   await call('admin','DELETE',`/admin/classes/${made.id}`);
 });
 
+test('student self-registration stays inactive until authorized teacher or admin approval', async () => {
+  const options = (await call(null,'GET','/auth/registration-classes')).list;
+  assert.ok(options.length > 0);
+  assert.ok(options.every(c => !c.teacherIds && !c.students));
+  const teacherClasses=(await call('t','GET','/teacher/classes')).list;
+  const cls=teacherClasses.find(c=>c.level===1);
+  const data={name:'Self Registered QA',email:'signup-qa@example.test',rollNo:'SELF-QA',classId:cls.id,password:'synthetic-password',role:'admin',active:true,enrollmentStatus:'approved'};
+  assert.equal((await call(null,'POST','/auth/student-signup',{...data,classId:'invalid'})).status,400);
+  assert.equal((await call(null,'POST','/auth/student-signup',data)).status,200);
+  assert.ok([401,403].includes((await login('newsignup',data.email,data.password)).status));
+  assert.equal((await call('newsignup','GET','/student/assignments')).status,401);
+  const pending=(await call('t','GET','/teacher/enrollments')).list.find(u=>u.email===data.email);
+  assert.ok(pending);assert.equal(pending.classId,cls.id);assert.equal(pending.password,undefined);
+  const student=await mod.store.db.get('users',pending.id);
+  assert.equal(student.role,'student');assert.equal(student.active,false);assert.equal(student.enrollmentStatus,'pending');
+  assert.equal((await call(null,'POST','/auth/student-signup',{...data,email:'other-qa@example.test'})).status,409);
+  assert.ok((await call('admin','GET','/admin/enrollments')).list.some(x=>x.id===pending.id));
+  assert.ok(!(await call('t2','GET','/teacher/enrollments')).list.some(x=>x.id===pending.id));
+  assert.equal((await call('t2','POST',`/teacher/enrollments/${pending.id}`,{decision:'approve'})).status,404);
+  assert.equal((await call('s','POST',`/teacher/enrollments/${pending.id}`,{decision:'approve'})).status,403);
+  assert.equal((await call('admin','PUT',`/admin/users/${pending.id}`,{...data,active:true})).status,409);
+  assert.equal((await call('t','POST',`/teacher/enrollments/${pending.id}`,{decision:'approve'})).status,200);
+  assert.equal((await login('newsignup',data.email,data.password)).status,200);
+  assert.equal((await call('newsignup','GET','/student/assignments')).status,200);
+  assert.equal((await call('newsignup','GET','/teacher/classes')).status,403);
+  assert.equal((await call('admin','POST',`/admin/enrollments/${pending.id}`,{decision:'reject'})).status,409);
+  const decline={...data,email:'decline-qa@example.test',rollNo:'DECLINE-QA'};
+  assert.equal((await call(null,'POST','/auth/student-signup',decline)).status,200);
+  const rejected=(await call('admin','GET','/admin/enrollments')).list.find(u=>u.email===decline.email);
+  assert.equal((await call('admin','POST',`/admin/enrollments/${rejected.id}`,{decision:'reject'})).status,200);
+  assert.ok([401,403].includes((await login('decline',decline.email,decline.password)).status));
+  await call('admin','DELETE',`/admin/users/${pending.id}`);
+  await call('admin','DELETE',`/admin/users/${rejected.id}`);
+});
+
 test('demo analysis flags the copied essay and the shared handwriting, and nothing else', async () => {
   const pairs = (await call('t', 'GET', '/teacher/pairs')).list;
   const seen = pairs.map((p) => [[p.a.name, p.b.name].sort().join('+'), p.reasons.join()]).sort();

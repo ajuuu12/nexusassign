@@ -63,3 +63,22 @@ test('large Supabase rosters use ordered pages instead of silently dropping stud
   assert.equal(rows[1204].classId,'class-a');
   assert.deepEqual(ranges,[[0,999],[1000,1999]]);
 });
+
+test('native self-enrollment remains unconfirmed until scoped approval', async () => {
+  const db = new SupabaseStore(), user = {...account, active:false,authId:null};
+  let profile = {...user}, made, approved;
+  db.update = async (_c,_id,patch) => Object.assign(profile,patch);
+  db.sb = {auth:{admin:{
+    createUser:async attrs=>{made=attrs;return {data:{user:{id:'auth-new'}},error:null}},
+    getUserById:async id=>({data:{user:{id,email:user.email,app_metadata:{nexusassign_profile_id:user.id,nexusassign_enrollment:'pending'}}},error:null}),
+    updateUserById:async (id,attrs)=>{approved={id,attrs};return {error:null}}
+  }}};
+  await db.createPendingLogin(user.id,user.email,'synthetic-password');
+  assert.equal(made.email_confirm,false);
+  assert.equal(profile.authId,'auth-new');
+  await db.approvePendingLogin(profile);
+  assert.equal(approved.id,'auth-new');
+  assert.equal(approved.attrs.email_confirm,true);
+  assert.equal(approved.attrs.app_metadata.nexusassign_enrollment,'approved');
+  await assert.rejects(db.approvePendingLogin({...profile,email:'different@example.test'}),/identity mismatch/);
+});

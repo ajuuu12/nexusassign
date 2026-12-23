@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'api.dart';
+import 'enrollment.dart';
 import 'format.dart';
 import 'platform.dart';
 import 'theme.dart';
@@ -126,7 +127,7 @@ class _PeoplePageState extends State<PeoplePage> {
         fetch: () async { final r = await Future.wait([fetchList('/admin/users?role=${widget.role}'), fetchList('/admin/classes')]); return (r[0], r[1]); },
         builder: (context, data, reload) {
           final (all, classes) = data;
-          final shown = all.where((u) => _has(u, const ['name', 'email', 'rollNo', 'department', 'className'], q) && (cls.isEmpty || (cls == 'none' ? u['classId'] == null : u['classId'] == cls))).toList();
+          final shown = all.where((u) => u['enrollmentStatus'] != 'pending' && _has(u, const ['name', 'email', 'rollNo', 'department', 'className'], q) && (cls.isEmpty || (cls == 'none' ? u['classId'] == null : u['classId'] == cls))).toList();
           Widget menu(J u) => RowMenu({
                 'Edit': () => edit(u, classes, reload),
                 'Reset password': () async {
@@ -141,6 +142,7 @@ class _PeoplePageState extends State<PeoplePage> {
             title: student ? 'Students' : 'Teachers', subtitle: count(all.length, widget.role),
             actions: [if (student) OutlinedButton(onPressed: classes.isEmpty ? null : () => import(classes, reload), child: const Text('Import list')), FilledButton.icon(onPressed: () => edit(null, classes, reload), icon: const Icon(Icons.add, size: 18), label: Text('Add ${widget.role}'))],
             children: [
+              if (student && session.config['studentRegistration'] == true) EnrollmentPanel(role: 'admin', refreshPage: reload),
               Wrap(spacing: 12, runSpacing: 12, children: [
                 SearchBox(hint: 'Search by name, email${student ? ' or roll number' : ''}', onChanged: (v) => setState(() => q = v.trim().toLowerCase())),
                 if (student) SizedBox(width: isCompact(context) ? double.infinity : 230, child: _Filter(value: cls, options: {'': 'All classes', for (final c in classes) c['id']: c['name'], 'none': 'No class'}, onChanged: (v) => setState(() => cls = v))),
@@ -158,7 +160,7 @@ class _PeoplePageState extends State<PeoplePage> {
                               Person(u['name'], u['email']),
                               if (student) ...[Text('${u['rollNo']}'), u['classId'] == null ? const Text('No class', style: TextStyle(color: C.amber)) : Wrap(spacing: 8, runSpacing: 4, children: [Text('${u['className']}'), LevelTag(u['level'])])]
                               else ...[Text('${u['department'] ?? ''}'.isEmpty ? 'Not set' : '${u['department']}'), Text((u['subjects'] as List).isEmpty ? 'No subjects yet' : (u['subjects'] as List).join(', '))],
-                              Tag(u['active'] == true ? 'Active' : 'Inactive', tone: u['active'] == true ? Tone.green : Tone.neutral),
+                              Tag(u['enrollmentStatus'] == 'rejected' ? 'Declined' : u['active'] == true ? 'Active' : 'Inactive', tone: u['active'] == true ? Tone.green : Tone.neutral),
                             ]),
                         ],
                       ),

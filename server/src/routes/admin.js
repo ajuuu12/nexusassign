@@ -5,7 +5,11 @@ import { h, fail, str, num, date, email, password } from '../http.js';
 import { by, byId } from './access.js';
 import { deleteFiles } from '../services/files.js';
 
+import { pendingEnrollments, decideEnrollment } from '../services/enrollment.js';
+
 const r = Router();
+r.get('/enrollments', h(req => pendingEnrollments(req.user)));
+r.post('/enrollments/:id', h(req => decideEnrollment(req.user, req.params.id, req.body?.decision)));
 const must = async (col, id, label) => (await db.get(col, String(id || ''))) || (() => { throw fail(400, `Choose a valid ${label}.`); })();
 const exists = async (col, id, label) => (await db.get(col, id)) || (() => { throw fail(404, `${label} not found.`); })();
 
@@ -138,6 +142,7 @@ r.post('/users', h(async (req) => {
 }));
 r.put('/users/:id', h(async (req) => {
   const old = await exists('users', req.params.id, 'User');
+  if (['pending','rejected'].includes(old.enrollmentStatus)) throw fail(409, 'Use the student enrollment approval queue for this account.');
   if (old.role === 'admin') throw fail(403, 'Administrator accounts cannot be edited here.');
   const u = await cleanUser(req.body, old.role, old.id);
   if (u.email !== old.email) await db.updateLoginEmail(old.id, u.email);
@@ -145,6 +150,7 @@ r.put('/users/:id', h(async (req) => {
 }));
 r.post('/users/:id/reset-password', h(async (req) => {
   const u = await exists('users', req.params.id, 'User');
+  if (['pending','rejected'].includes(u.enrollmentStatus)) throw fail(409, 'Approve the student enrollment first.');
   if (u.role === 'admin') throw fail(403, 'Use "Change password" for administrator accounts.');
   const pass = tempPassword();
   await db.setPassword(u.id, pass);
