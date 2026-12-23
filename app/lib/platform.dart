@@ -79,3 +79,6 @@ Future<void> openProtectedUrl(Future<String> Function() resolve) async {
     rethrow;
   }
 }
+
+// Recover when a deployment replaces an older lazy-loaded web module.
+void reloadApp() => web.window.location.reload();

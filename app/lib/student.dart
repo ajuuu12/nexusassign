@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'admin.dart' show fetchList;
 import 'api.dart';
 import 'format.dart';
+import 'policy.dart';
 import 'platform.dart';
 import 'theme.dart';
 import 'visuals.dart';
@@ -17,13 +17,6 @@ import 'widgets.dart';
       _ => local(a['dueAt']).difference(DateTime.now()).inHours < 24 ? ('Due soon', Tone.amber) : ('To do', Tone.neutral),
     };
 
-String latePolicy(J a) {
-  final g = a['graceHours'] as num, per = a['penaltyPerDay'] as num, max = a['maxPenaltyPct'] as num;
-  final grace = g > 0 ? 'Work handed in within ${count(g, 'hour')} after the deadline has no penalty. ' : '';
-  if (a['acceptLate'] != true) return g == 0 ? 'Submissions close at the deadline.' : '${grace}After that the assignment closes.';
-  if (per == 0 || max == 0) return '${grace}Late work is accepted without a penalty.';
-  return '$grace${g > 0 ? 'After that' : 'After the deadline'}, each day late takes off ${mark(per)}% of the marks awarded, up to ${mark(max)}%.';
-}
 
 class StudentHome extends StatelessWidget {
   const StudentHome({super.key});
@@ -211,7 +204,7 @@ class _StudentAssignmentState extends State<StudentAssignment> {
         if (now['timing'] == 'late' && now['penaltyPct'] > 0) Banner2('The deadline has passed. Submitting now costs ${mark(now['penaltyPct'])}% of your marks.', tone: Tone.red),
         if (now['timing'] == 'grace') Banner2('The deadline has passed, but there is no penalty until ${when(now['graceEndsAt'])}.'),
         if (sub != null) const Banner2('New files replace everything you submitted before, and the submission time changes to now.'),
-        Text(types.isEmpty ? 'Most file types are accepted, up to ${session.config['maxFileMb']} MB each.' : 'Accepted: ${types.join(', ')}. Up to ${session.config['maxFileMb']} MB each.', style: const TextStyle(color: C.muted)),
+        Text('${types.isEmpty ? 'Most file types are accepted.' : 'Accepted: ${types.join(', ')}.'} ${session.config['maxUploadMb'] != null ? 'Up to ${session.config['maxUploadMb']} MB total.' : 'Up to ${session.config['maxFileMb']} MB each.'}', style: const TextStyle(color: C.muted)),
         const SizedBox(height: 12),
         FilePickerBox(files: files, types: types, onChanged: (v) => setState(() => files = v)),
         const SizedBox(height: 16),

@@ -380,3 +380,24 @@ test('teachers can enroll only students in their own active classes', async () =
   assert.equal(second.password, other.password);
   assert.equal((await login('another', other.email, other.password)).status, 200);
 });
+
+test('parallel native session verification still requires the linked active profile and signed session version', async () => {
+  const db = mod.store.db;
+  const user = (await db.list('users',{email:'teacher@nexus.edu'}))[0];
+  const orig = user.authId ?? null;
+  const {makeToken} = await import('../src/auth.js');
+  await db.update('users', user.id, {authId:'test-auth-link'});
+  let checks = 0;
+  db.verifyTokenSession = async p => { checks++; return p.authId === 'test-auth-link' || p.authId === 'other-auth-link'; };
+  try {
+    tokens.parallel = makeToken({uid:user.id,v:user.sessionV||0,authId:'test-auth-link'},60);
+    assert.equal((await call('parallel','GET','/me')).status,200);
+    tokens.parallel = makeToken({uid:user.id,v:user.sessionV||0,authId:'other-auth-link'},60);
+    assert.equal((await call('parallel','GET','/me')).status,401);
+    tokens.parallel = makeToken({uid:user.id,v:(user.sessionV||0)+1,authId:'test-auth-link'},60);
+    assert.equal((await call('parallel','GET','/me')).status,401);
+    tokens.parallel = makeToken({uid:user.id,v:user.sessionV||0,authId:'banned'},60);
+    assert.equal((await call('parallel','GET','/me')).status,401);
+    assert.equal(checks,4);
+  } finally { delete db.verifyTokenSession; await db.update('users',user.id,{authId:orig}); }
+});

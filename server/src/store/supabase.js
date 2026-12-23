@@ -36,16 +36,28 @@ export class SupabaseStore {
     return s;
   }
 
-  async list(c, where = {}) {
+  async list(c, where = {}, inclusion) {
     const pageSize = 1000, rows = [];
     for (let start = 0; ; start += pageSize) {
       let q = this.sb.from(c).select('*');
       for (const [k, v] of Object.entries(where)) q = v === null ? q.is(column(k), null) : q.eq(column(k), v);
+      if (inclusion) q = q.in(column(inclusion.key), inclusion.values);
       const { data, error } = await q.order('id', { ascending: true }).range(start, start + pageSize - 1);
       if (error) throw error;
       rows.push(...(data || []).map(fromDbRow));
       if (!data || data.length < pageSize) return rows;
     }
+  }
+
+  // Cap URL length and concurrent queries; each chunk still uses full ordered pagination.
+  // Empty scopes must never turn into an unfiltered table scan.
+  async listIn(c, key, values, where = {}) {
+    const ids = [...new Set(values.filter(v => v != null))];
+    const result = [];
+    for (let start = 0; start < ids.length; start += 80) {
+      result.push(...await this.list(c, where, { key, values: ids.slice(start, start + 80) }));
+    }
+    return result;
   }
 
   async get(c, id) {
@@ -187,19 +199,26 @@ export class SupabaseStore {
     return !!data.user?.id && data.user.id === user.authId && !!data.user.email_confirmed_at;
   }
   async verifyNativeSchema() {
-    const { error } = await this.sb.from('users').select('authid').limit(1);
+    const [{ error }, probe] = await Promise.all([
+      this.sb.from('users').select('authid').limit(1),
+      this.sb.from('users').select('enrollmentstatus').limit(1),
+    ]);
     if (error) throw error;
     // The optional enrollment migration is additive. Existing sites remain usable.
-    const probe = await this.sb.from('users').select('enrollmentstatus').limit(1);
     this.supportsRegistration = !probe.error;
   }
   async verifySession(user, token) {
     if (!user.authId || token.authId !== user.authId) return false;
-    // Authentication is native and profile/role/session revocation remain
-    // server-authoritative. No service credential reaches Flutter.
-    const { data, error } = await this.sb.auth.admin.getUserById(user.authId);
+    return this.verifyTokenSession(token);
+  }
+  async verifyTokenSession(token) {
+    if (!token.authId) return false;
+    // Called only after the application token signature is verified. The
+    // middleware also verifies the authoritative profile's authId, role,
+    // active state and session version before accepting the request.
+    const { data, error } = await this.sb.auth.admin.getUserById(token.authId);
     if (error?.code === 'user_not_found') return false;
     if (error) throw error;
-    return data.user?.id === user.authId && (!data.user.banned_until || Date.parse(data.user.banned_until) <= Date.now());
+    return data.user?.id === token.authId && (!data.user.banned_until || Date.parse(data.user.banned_until) <= Date.now());
   }
 }

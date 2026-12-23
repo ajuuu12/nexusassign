@@ -82,3 +82,28 @@ test('native self-enrollment remains unconfirmed until scoped approval', async (
   assert.equal(approved.attrs.app_metadata.nexusassign_enrollment,'approved');
   await assert.rejects(db.approvePendingLogin({...profile,email:'different@example.test'}),/identity mismatch/);
 });
+
+test('batched scoped Supabase reads never scan all rows, deduplicate IDs and preserve pagination', async () => {
+  const db = new SupabaseStore();
+  const calls = [];
+  const rows = Array.from({length:1205}, (_,i)=>({id:String(i), classid:'c', role:'student'}));
+  db.sb = {from(table) {
+    assert.equal(table,'users');
+    let inclusion;
+    const q = {
+      select() { return q; },
+      eq(k,v) { assert.equal(k,'role'); assert.equal(v,'student'); return q; },
+      in(k,ids) { assert.equal(k,'classid'); inclusion = ids; assert.ok(ids.length <= 80); return q; },
+      order(k,o) { assert.equal(k,'id'); assert.equal(o.ascending,true); return q; },
+      async range(start,end) { assert.ok(inclusion); calls.push({ids:inclusion,start,end}); return {data: (inclusion.includes('c') ? rows : []).slice(start,end+1),error:null}; },
+    }; return q;
+  }};
+  assert.deepEqual(await db.listIn('users','classId',[],{role:'student'}),[]);
+  assert.equal(calls.length,0);
+  const scopes = ['c','c',null,...Array.from({length:81},(_,i)=>'other-'+i)];
+  const got = await db.listIn('users','classId',scopes,{role:'student'});
+  assert.equal(got.length,1205);
+  assert.equal(calls.length,3);
+  assert.equal(calls[1].start,1000);
+  assert.equal(calls[2].ids.length,2);
+});

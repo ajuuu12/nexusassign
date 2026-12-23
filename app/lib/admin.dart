@@ -10,7 +10,6 @@ import 'theme.dart';
 import 'visuals.dart';
 import 'widgets.dart';
 
-Future<List<J>> fetchList(String path) async => List<J>.from(await api.get(path));
 bool _has(J x, List<String> keys, String q) => q.isEmpty || keys.any((k) => '${x[k] ?? ''}'.toLowerCase().contains(q));
 
 class AdminOverview extends StatelessWidget {
