@@ -77,14 +77,26 @@ manage their class-wise Students directory. If no academic year is active, an
 administrator must activate one first. Teachers only see classes assigned to
 them, and cannot change account roles or delete student accounts.
 
-Student self-enrollment uses the additive `server/supabase_student_enrollment.sql`
-migration. Students choose an active class, enter their own email, roll number,
-name and a new NexusAssign password. A native Auth account remains unconfirmed
-and the application profile inactive until an assigned teacher or administrator
-reviews and approves the identity. No verification email is sent; the reviewer
-must independently check student identity and email against school records.
-Rejected accounts stay inactive. Existing accounts are unaffected. The Students
-workspace includes the pending request queue and class creation.
+Student and teacher self-registration use the existing additive
+`server/supabase_student_enrollment.sql` migration. Students select an active
+class with an assigned teacher and submit their name, own email, roll number
+and new NexusAssign password. Only an assigned teacher reviews the request
+from Students. Teachers enter their name, department, email and password;
+only the administrator reviews their request from Teachers. Both roles stay
+inactive and their native Auth account unconfirmed until approved. No
+verification email is sent: reviewers must check identity and email against
+college records. Rejected accounts stay inactive; role and class permissions
+cannot be set by applicants.
+
+Roster changes are shared across dashboards. Removing a student without
+academic records unassigns and deactivates their account, revokes their
+application session, and removes them from active counts. Administrators
+can review or restore the retained account under Inactive / removed.
+Previously unassigned accounts are listed separately from enrolled students;
+they are not automatically deactivated. Students with submissions or
+extension records require an administrator-managed move to preserve their work.
+Visible roster and approval pages refresh every 30 seconds, and also offer
+manual refresh.
 
 
 The teacher's Similarity tab shows identified students, their uploaded files,

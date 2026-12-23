@@ -3,7 +3,7 @@ import { config } from '../config.js';
 import { db } from '../store/index.js';
 import { h, fail, email, password } from '../http.js';
 import { makeToken, readToken, requireUser, throttle, failedAttempt, clearAttempts } from '../auth.js';
-import { registrationAvailable, openClasses, registerStudent } from '../services/enrollment.js';
+import { registrationAvailable, openClasses, registerStudent, registerTeacher } from '../services/enrollment.js';
 import { TYPES } from '../services/files.js';
 
 const r = Router();
@@ -17,7 +17,7 @@ export async function publicUser(u) {
 
 r.get('/health', h(async () => db.name === 'supabase' ? ({ status: 'ok', auth: 'supabase', adminReady: (await db.list('users', { role: 'admin' })).some(u => u.active && !!u.authId) }) : ({ status: 'ok' })));
 
-r.get('/config', h(() => ({ demo: db.name !== 'supabase' && config.demo && !config.adminEmail, maxFileMb: config.maxFileMb, maxUploadMb: config.maxUploadMb, driver: db.name, types: Object.keys(TYPES), studentRegistration: registrationAvailable() })));
+r.get('/config', h(() => ({ demo: db.name !== 'supabase' && config.demo && !config.adminEmail, maxFileMb: config.maxFileMb, maxUploadMb: config.maxUploadMb, driver: db.name, types: Object.keys(TYPES), studentRegistration: registrationAvailable(), teacherRegistration: registrationAvailable() })));
 
 r.get('/auth/registration-classes', h(openClasses));
 r.post('/auth/student-signup', h(async req => {
@@ -26,12 +26,18 @@ r.post('/auth/student-signup', h(async req => {
   return registerStudent(req.body);
 }));
 
+r.post('/auth/teacher-signup', h(async req => {
+  const key = `teacher-signup|${req.ip}`;
+  throttle(key); failedAttempt(key);
+  return registerTeacher(req.body);
+}));
+
 r.post('/auth/login', h(async (req) => {
   const mail = email(req.body?.email), pass = String(req.body?.password || '').slice(0, 200);
   const key = `${req.ip}|${mail}`;
   throttle(key);
   const [user] = await db.list('users', { email: mail });
-  if (!(await db.verifyLogin(user, pass))) { failedAttempt(key); throw fail(401, 'Email or password is incorrect, or your student account is awaiting approval.'); }
+  if (!(await db.verifyLogin(user, pass))) { failedAttempt(key); throw fail(401, 'Email or password is incorrect, or your account is awaiting approval.'); }
   if (!user.active) throw fail(403, 'This account has been deactivated. Contact your administrator.');
   clearAttempts(key);
   return { token: session(user), user: await publicUser(user) };

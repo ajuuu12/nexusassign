@@ -163,8 +163,8 @@ r.delete('/classes/:id/students/:studentId', h(async req => {
   const student = await classStudent(req.user, req.params.id, req.params.studentId);
   if ((await db.list('submissions', { studentId: student.id })).length || (await db.list('extensions', { studentId: student.id })).length)
     throw fail(409, 'This student has academic records. Ask your administrator to move them without losing their work.');
-  // Remove enrollment only, never delete the student's account.
-  await db.update('users', student.id, { classId: null, sessionV: (student.sessionV || 0) + 1 });
+  // Archive the unassigned account and revoke its application access; retain identity.
+  await db.update('users', student.id, { classId: null, active: false, sessionV: (student.sessionV || 0) + 1 });
   return { ok: true };
 }));
 async function saveSubject(req, id) {

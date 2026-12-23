@@ -67,7 +67,7 @@ class _LoginPageState extends State<LoginPage> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Wordmark(size: 21), const SizedBox(height: 32),
                 Semantics(header: true, child: const Text('Sign in', style: TextStyle(fontSize: 28, height: 1.2, fontWeight: FontWeight.w600, letterSpacing: -.4))), const SizedBox(height: 6),
-                Text(widget.forAssignment ? 'Sign in with your student account to open the shared assignment.' : 'Use the email your college registered for you.', style: const TextStyle(color: C.muted)), const SizedBox(height: 26),
+                Text(widget.forAssignment ? 'Sign in with your student account to open the shared assignment.' : 'Use your approved email and password.', style: const TextStyle(color: C.muted)), const SizedBox(height: 26),
                 if (session.expired) const Banner2('Your session has ended. Please sign in again.'),
                 Field('Email', email, autofill: const [AutofillHints.username], onSubmit: go),
                 Field('Password', pass, secret: true, autofill: const [AutofillHints.password], onSubmit: go),
@@ -76,6 +76,10 @@ class _LoginPageState extends State<LoginPage> {
                 FilledButton(onPressed: busy ? null : go, style: FilledButton.styleFrom(minimumSize: const Size(44, 50)), child: Text(busy ? 'Signing in' : 'Sign in')), const SizedBox(height: 14),
                 if (session.config['studentRegistration'] == true) ...[
                   Act('Create student account', () => showStudentRegistration(context), primary: false, icon: Icons.person_add_outlined),
+                  const SizedBox(height: 8),
+                ],
+                if (session.config['teacherRegistration'] == true) ...[
+                  Act('Create teacher account', () => showTeacherRegistration(context), primary: false, icon: Icons.badge_outlined),
                   const SizedBox(height: 8),
                 ],
                 Text('Forgotten your password? Ask your college administrator to reset it.', style: Theme.of(context).textTheme.bodySmall),

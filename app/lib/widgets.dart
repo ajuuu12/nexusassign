@@ -13,9 +13,10 @@ bool isCompact(BuildContext c) => MediaQuery.sizeOf(c).width < 1024;
 
 /// Loads data, with loading, error + retry, and reload that keeps the old content visible.
 class Load<T> extends StatefulWidget {
-  const Load({super.key, required this.fetch, required this.builder, this.skeleton = SkeletonKind.list});
+  const Load({super.key, required this.fetch, required this.builder, this.skeleton = SkeletonKind.list, this.autoRefresh});
   final Future<T> Function() fetch;
   final SkeletonKind skeleton;
+  final Duration? autoRefresh;
   final Widget Function(BuildContext, T data, Future<void> Function() reload) builder;
   @override
   State<Load<T>> createState() => _LoadState<T>();
@@ -25,18 +26,37 @@ class _LoadState<T> extends State<Load<T>> {
   T? data;
   Object? error;
   int run = 0;
+  Timer? _poll;
+  bool _refreshing = false;
 
   @override
-  void initState() { super.initState(); reload(); }
+  void initState() {
+    super.initState();
+    reload();
+    if (widget.autoRefresh case final interval?) {
+      _poll = Timer.periodic(interval, (_) {
+        if (mounted && data != null && !_refreshing && pageVisible() && ModalRoute.of(context)?.isCurrent != false) reload(silent: true);
+      });
+    }
+  }
 
-  Future<void> reload() async {
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> reload({bool silent = false}) async {
     final mine = ++run;
+    _refreshing = true;
     try {
       final d = await widget.fetch();
       if (mounted && mine == run) setState(() { data = d; error = null; });
     } catch (e) {
       if (!mounted || mine != run) return;
-      if (data != null) { toast(context, errorText(e)); } else { setState(() => error = e); }
+      if (data != null) { if (!silent) toast(context, errorText(e)); } else { setState(() => error = e); }
+    } finally {
+      if (mine == run) _refreshing = false;
     }
   }
 

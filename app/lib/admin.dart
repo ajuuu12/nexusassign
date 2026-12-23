@@ -16,7 +16,7 @@ class AdminOverview extends StatelessWidget {
   const AdminOverview({super.key});
   @override
   Widget build(BuildContext context) => Load<J>(
-        skeleton: SkeletonKind.dashboard,
+        skeleton: SkeletonKind.dashboard, autoRefresh: const Duration(seconds: 30),
         fetch: () async => await api.get('/admin/overview'),
         builder: (context, d, _) {
           final n = d['counts'] as J, a = d['attention'] as J;
@@ -59,6 +59,7 @@ class PeoplePage extends StatefulWidget {
 class _PeoplePageState extends State<PeoplePage> {
   String q = '';
   String cls = '';
+  String status = 'current';
   bool get student => widget.role == 'student';
 
   Future<void> edit(J? u, List<J> classes, Future<void> Function() reload) async {
@@ -100,13 +101,25 @@ class _PeoplePageState extends State<PeoplePage> {
 
   @override
   Widget build(BuildContext context) => Load<(List<J>, List<J>)>(
+        autoRefresh: const Duration(seconds: 30),
         fetch: () async { final r = await Future.wait([fetchList('/admin/users?role=${widget.role}'), fetchList('/admin/classes')]); return (r[0], r[1]); },
         builder: (context, data, reload) {
           final (all, classes) = data;
-          final shown = all.where((u) => u['enrollmentStatus'] != 'pending' && _has(u, const ['name', 'email', 'rollNo', 'department', 'className'], q) && (cls.isEmpty || (cls == 'none' ? u['classId'] == null : u['classId'] == cls))).toList();
+          final current = all.where((u) => u['active'] == true && (!student || u['classId'] != null)).length;
+          bool selectedStatus(J u) {
+            if (u['enrollmentStatus'] == 'pending') return false;
+            return switch (status) {
+              'current' => u['active'] == true && (!student || u['classId'] != null),
+              'unassigned' => u['active'] == true && u['classId'] == null,
+              'inactive' => u['active'] != true && u['enrollmentStatus'] != 'rejected',
+              'declined' => u['enrollmentStatus'] == 'rejected',
+              _ => true,
+            };
+          }
+          final shown = all.where((u) => selectedStatus(u) && _has(u, const ['name', 'email', 'rollNo', 'department', 'className'], q) && (cls.isEmpty || (cls == 'none' ? u['classId'] == null : u['classId'] == cls))).toList();
           Widget menu(J u) => RowMenu({
-                'Edit': () => edit(u, classes, reload),
-                'Reset password': () async {
+                if (u['enrollmentStatus'] != 'rejected') 'Edit': () => edit(u, classes, reload),
+                if (u['enrollmentStatus'] != 'rejected') 'Reset password': () async {
                   J? r;
                   if (await showForm(context, title: 'Reset password for ${u['name']}?', action: 'Reset password', fields: (_) => [const Text('A new temporary password is created and the person is signed out everywhere.'), const SizedBox(height: 8)], submit: () async => r = await api.post('/admin/users/${u['id']}/reset-password')) && context.mounted) await showPasswords(context, [{'name': u['name'], ...r!}]);
                 },
@@ -115,12 +128,13 @@ class _PeoplePageState extends State<PeoplePage> {
                 },
               });
           return PageBody(
-            title: student ? 'Students' : 'Teachers', subtitle: count(all.length, widget.role),
-            actions: [if (student) OutlinedButton(onPressed: classes.isEmpty ? null : () => import(classes, reload), child: const Text('Import list')), FilledButton.icon(onPressed: () => edit(null, classes, reload), icon: const Icon(Icons.add, size: 18), label: Text('Add ${widget.role}'))],
+            title: student ? 'Students' : 'Teachers', subtitle: '$current active ${student ? 'enrolled students' : 'teachers'}',
+            actions: [IconButton(onPressed: reload, tooltip: 'Refresh roster', icon: const Icon(Icons.refresh)), if (student) OutlinedButton(onPressed: classes.isEmpty ? null : () => import(classes, reload), child: const Text('Import list')), FilledButton.icon(onPressed: () => edit(null, classes, reload), icon: const Icon(Icons.add, size: 18), label: Text('Add ${widget.role}'))],
             children: [
-              if (student && session.config['studentRegistration'] == true) EnrollmentPanel(role: 'admin', refreshPage: reload),
+              if (!student && session.config['teacherRegistration'] == true) EnrollmentPanel(role: 'admin', refreshPage: reload),
               Wrap(spacing: 12, runSpacing: 12, children: [
                 SearchBox(hint: student ? 'Name, email or roll number' : 'Search by name or email', onChanged: (v) => setState(() => q = v.trim().toLowerCase())),
+                SizedBox(width: isCompact(context) ? double.infinity : 230, child: _Filter(value: status, options: {'current': student ? 'Enrolled students' : 'Active teachers', if (student) 'unassigned': 'Unassigned students', 'inactive': 'Inactive / removed', 'declined': 'Declined requests', 'all': 'All account records'}, onChanged: (v) => setState(() {status = v; cls = ''; }))),
                 if (student) SizedBox(width: isCompact(context) ? double.infinity : 230, child: _Filter(value: cls, options: {'': 'All classes', for (final c in classes) c['id']: c['name'], 'none': 'No class'}, onChanged: (v) => setState(() => cls = v))),
               ]),
               const SizedBox(height: 16),
@@ -136,7 +150,7 @@ class _PeoplePageState extends State<PeoplePage> {
                               Person(u['name'], u['email']),
                               if (student) ...[Text('${u['rollNo']}'), u['classId'] == null ? const Text('No class', style: TextStyle(color: C.amber)) : Wrap(spacing: 8, runSpacing: 4, children: [Text('${u['className']}'), LevelTag(u['level'])])]
                               else ...[Text('${u['department'] ?? ''}'.isEmpty ? 'Not set' : '${u['department']}'), Text((u['subjects'] as List).isEmpty ? 'No subjects yet' : (u['subjects'] as List).join(', '))],
-                              Tag(u['enrollmentStatus'] == 'rejected' ? 'Declined' : u['active'] == true ? 'Active' : 'Inactive', tone: u['active'] == true ? Tone.green : Tone.neutral),
+                              Tag(u['enrollmentStatus'] == 'rejected' ? 'Declined' : u['active'] == true ? (student && u['classId'] == null ? 'Unassigned' : 'Active') : student && u['classId'] == null ? 'Removed / inactive' : 'Inactive', tone: u['active'] == true ? Tone.green : Tone.neutral),
                             ]),
                         ],
                       ),
@@ -174,7 +188,7 @@ class ClassesPage extends StatelessWidget {
       Pick<String>('Academic year', value: year, options: {for (final y in years) y['id']: y['active'] == true ? '${y['name']} (active)' : '${y['name']}'}, onChanged: (v) => set(() => year = v)),
       Labelled('Teachers', Wrap(spacing: 8, runSpacing: 8, children: [
         if (teachers.isEmpty) const Text('Add teachers first.', style: TextStyle(color: C.muted)),
-        for (final t in teachers) FilterChip(label: Text('${t['name']}'), selected: picked.contains(t['id']), onSelected: (v) => set(() { v ? picked.add(t['id']) : picked.remove(t['id']); })),
+        for (final t in teachers.where((t) => t['active'] == true || picked.contains(t['id']))) FilterChip(label: Text('${t['name']}'), selected: picked.contains(t['id']), onSelected: (v) => set(() { v ? picked.add(t['id']) : picked.remove(t['id']); })),
       ]), help: 'They can open this class and add subjects to it.'),
     ], submit: () async {
       final body = {'name': name.text, 'level': level, 'yearId': year, 'teacherIds': picked.toList()};
@@ -184,6 +198,7 @@ class ClassesPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Load<List<List<J>>>(
+        autoRefresh: const Duration(seconds: 30),
         fetch: () => Future.wait([fetchList('/admin/classes'), fetchList('/admin/years'), fetchList('/admin/users?role=teacher')]),
         builder: (context, d, reload) {
           final [classes, years, teachers] = d;
@@ -228,7 +243,7 @@ class _SubjectsPageState extends State<SubjectsPage> {
       Field('Subject name', name, autofocus: true),
       Field('Subject code', code, hint: 'BCA-201'),
       Pick<String>('Class', value: classId, options: {for (final c in classes) c['id']: '${c['name']} (${c['yearName']})'}, onChanged: (v) => set(() => classId = v)),
-      Pick<String>('Teacher', value: teacher ?? '', options: {'': 'Not assigned yet', for (final t in teachers) t['id']: t['name']}, onChanged: (v) => set(() => teacher = v == '' ? null : v), help: 'The teacher also gets access to the class.'),
+      Pick<String>('Teacher', value: teacher ?? '', options: {'': 'Not assigned yet', for (final t in teachers.where((t) => t['active'] == true || t['id'] == teacher)) t['id']: t['name']}, onChanged: (v) => set(() => teacher = v == '' ? null : v), help: 'The teacher also gets access to the class.'),
     ], submit: () async {
       final body = {'name': name.text, 'code': code.text, 'classId': classId, 'teacherId': teacher};
       s == null ? await api.post('/admin/subjects', body) : await api.put('/admin/subjects/${s['id']}', body);
