@@ -119,6 +119,7 @@ class _StudentAssignmentState extends State<StudentAssignment> {
 
   @override
   Widget build(BuildContext context) => Load<J>(
+        skeleton: SkeletonKind.detail,
         fetch: () async => await api.get('/student/assignments/${widget.id}'),
         builder: (context, a, reload) {
           final sub = a['submission'] as J?, exts = List<J>.from(a['extensions']), refs = List<J>.from(a['files']);

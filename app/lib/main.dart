@@ -89,7 +89,7 @@ class NexusApp extends StatelessWidget {
           listenable: session,
           builder: (_, _) {
             if (session.startError != null) return Scaffold(body: Center(child: Notice(title: 'NexusAssign is not available', text: session.startError!, action: FilledButton(onPressed: session.start, child: const Text('Try again')))));
-            if (!session.ready) return const Scaffold(body: Center(child: CircularProgressIndicator(strokeWidth: 2.5)));
+            if (!session.ready) return const Scaffold(body: StartupSkeleton());
             return child!;
           },
         ),
