@@ -74,15 +74,7 @@ class LevelSwitch extends StatelessWidget {
 
 Map<int, int> _levels(List<J> x) => {for (final l in [1, 2, 3]) l: x.where((c) => c['level'] == l).length};
 
-class TeacherClasses extends StatefulWidget {
-  const TeacherClasses({super.key});
-  @override
-  State<TeacherClasses> createState() => _TeacherClassesState();
-}
-
-class _TeacherClassesState extends State<TeacherClasses> {
-  int level = 0;
-  Future<void> createClass(BuildContext context, J? year) async {
+Future<void> createTeacherClass(BuildContext context, J? year) async {
     final name = TextEditingController();
     int? study;
     J? created;
@@ -95,14 +87,22 @@ class _TeacherClassesState extends State<TeacherClasses> {
       if (ok && created != null && context.mounted) context.go('/teacher/classes/${created!['id']}');
     } finally { name.dispose(); }
   }
+class TeacherClasses extends StatefulWidget {
+  const TeacherClasses({super.key});
+  @override
+  State<TeacherClasses> createState() => _TeacherClassesState();
+}
+
+class _TeacherClassesState extends State<TeacherClasses> {
+  int level = 0;
   @override
   Widget build(BuildContext context) => Load<(List<J>, J)>(
-        fetch: () async => (await fetchList('/teacher/classes'), await api.get('/teacher/class-setup')),
+        fetch: () async => (await fetchList('/teacher/classes'), (await api.get('/teacher/class-setup')) as J),
         builder: (context, data, _) {
           final (all, setup) = data;
           final year = setup['year'] as J?;
           final now = level, shown = all.where((c) => now == 0 || c['level'] == now).toList();
-          return PageBody(title: 'Classes', subtitle: 'Create and manage your own classes', actions: [FilledButton.icon(onPressed: year == null ? null : () => createClass(context, year), icon: const Icon(Icons.add), label: const Text('Create class'))], children: [
+          return PageBody(title: 'Classes', subtitle: 'Create and manage your own classes', actions: [FilledButton.icon(onPressed: year == null ? null : () => createTeacherClass(context, year), icon: const Icon(Icons.add), label: const Text('Create class'))], children: [
             if (year == null) const Banner2('Ask your administrator to activate an academic year before creating a class.'),
             LevelSwitch(all: true, value: now, counts: _levels(all), onChanged: (l) => setState(() => level = l)),
             const SizedBox(height: 16),
@@ -130,19 +130,23 @@ class TeacherStudents extends StatefulWidget {
 class _TeacherStudentsState extends State<TeacherStudents> {
   String query = '', selected = '';
   @override
-  Widget build(BuildContext context) => Load<List<J>>(
-    fetch: () => fetchList('/teacher/students'),
-    builder: (context, all, _) {
+  Widget build(BuildContext context) => Load<(List<J>, J)>(
+    fetch: () async => (await fetchList('/teacher/students'), (await api.get('/teacher/class-setup')) as J),
+    builder: (context, pair, _) {
+      final (all, setup) = pair;
+      final year = setup['year'] as J?;
       final total = all.fold<int>(0, (n, c) => n + (c['students'] as List).length);
       return PageBody(title: 'Students', subtitle: '$total students in your classes', actions: [
-        FilledButton.icon(onPressed: () => context.go('/teacher/classes'), icon: const Icon(Icons.person_add_outlined), label: const Text('Add or manage students')),
+        FilledButton.icon(onPressed: year == null ? null : () => createTeacherClass(context, year), icon: const Icon(Icons.add), label: const Text('Create class')),
+        OutlinedButton.icon(onPressed: () => context.go('/teacher/classes'), icon: const Icon(Icons.person_add_outlined), label: const Text('Add or manage students')),
       ], children: [
         Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SearchBox(hint: 'Search name, roll or email', onChanged: (v) => setState(() => query = v.trim().toLowerCase())),
           const SizedBox(height: 12),
           Pick<String>('Class', value: selected, options: {'': 'All classes', for (final c in all) '${c['id']}': '${c['name']}'}, onChanged: (v) => setState(() => selected = v ?? '')),
         ])),
-        if (all.isEmpty) Panel(child: Notice(title: 'No classes yet', text: 'Create your first class to enroll students.', action: FilledButton(onPressed: () => context.go('/teacher/classes'), child: const Text('Create class')))),
+        if (year == null) const Banner2('Ask your administrator to activate an academic year first.'),
+        if (all.isEmpty) Panel(child: Notice(title: 'No classes yet', text: 'Create your first class to enroll students.', action: FilledButton(onPressed: year == null ? null : () => createTeacherClass(context, year), child: const Text('Create class')))),
         for (final c in all.where((c) => selected.isEmpty || c['id'] == selected))
           Panel(title: '${c['name']}', trailing: TextButton(onPressed: () => context.go('/teacher/classes/${c['id']}'), child: const Text('Manage students')),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

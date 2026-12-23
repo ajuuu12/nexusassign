@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'admin.dart' show fetchList;
 import 'api.dart';
@@ -27,6 +28,27 @@ class _AssignmentPageState extends State<AssignmentPage> with SingleTickerProvid
   @override
   void dispose() { tabs.dispose(); super.dispose(); }
 
+  Future<void> shareAssignment(BuildContext context, J a) async {
+    final link = Uri.base.resolve('/student/assignments/${a['id']}').toString();
+    final message = 'Assignment: ${a['title']}\nSign in with your student account to view and submit: \n$link';
+    await showDialog<void>(context: context, builder: (c) => AlertDialog(
+      title: const Text('Share assignment'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Students must sign in. Only students in this class can open the assignment.'),
+        const SizedBox(height: 12),
+        SelectableText(link),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
+        TextButton(onPressed: () => openUrl('https://wa.me/?text=${Uri.encodeComponent(message)}'), child: const Text('WhatsApp')),
+        FilledButton.icon(onPressed: () async {
+          try { await Clipboard.setData(ClipboardData(text: link)); if (c.mounted) toast(c, 'Assignment link copied.'); }
+          catch (_) { if (c.mounted) toast(c, 'Select the link to copy it manually.'); }
+        }, icon: const Icon(Icons.copy), label: const Text('Copy link')),
+      ],
+    ));
+  }
+
   Future<void> export(J a, String kind) async {
     final r = await api.post('/teacher/assignments/${a['id']}/export', {'kind': kind});
     openUrl(r['url'], downloadAs: r['name']);
@@ -38,6 +60,7 @@ class _AssignmentPageState extends State<AssignmentPage> with SingleTickerProvid
         builder: (context, a, reload) => PageBody(
           above: BackLink('Assignments', () => context.go('/teacher/assignments')), title: a['title'], subtitle: '${a['className']}, ${a['subjectName']}. Due ${when(a['dueAt'])} (${relative(a['dueAt'])}).',
           actions: [
+            FilledButton.icon(onPressed: () => shareAssignment(context, a), icon: const Icon(Icons.share_outlined), label: const Text('Share assignment')),
             OutlinedButton(onPressed: () => context.go('/teacher/assignments/${a['id']}/edit'), child: const Text('Edit')),
             Act('Download all', a['submitted'] == 0 ? null : () => export(a, 'zip'), primary: false, icon: Icons.download_outlined), Act('Marks sheet', () => export(a, 'csv'), primary: false),
             RowMenu({'Delete assignment': () async { if (await confirm(context, title: 'Delete "${a['title']}"?', text: 'All submissions, marks and feedback for this assignment are deleted too. This cannot be undone.', action: 'Delete assignment', run: () => api.delete('/teacher/assignments/${a['id']}')) && context.mounted) context.go('/teacher/assignments'); }}),

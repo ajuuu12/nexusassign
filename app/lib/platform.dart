@@ -21,13 +21,16 @@ void writeSetting(String key, String? value) {
 }
 
 /// Opens the browser's file chooser.
-Future<List<PickedFile>> pickFiles({List<String> types = const [], bool multiple = true}) {
+Future<List<PickedFile>> pickFiles({List<String> types = const [], bool multiple = true, bool photos = false, bool camera = false}) {
   final done = Completer<List<PickedFile>>();
   final input = web.HTMLInputElement()
     ..type = 'file'
     ..multiple = multiple
-    ..accept = types.map((t) => '.$t').join(',')
+    ..accept = photos
+        ? types.map((t) => t == 'jpg' || t == 'jpeg' ? 'image/jpeg' : 'image/$t').toSet().join(',')
+        : types.map((t) => '.$t').join(',')
     ..style.display = 'none';
+  if (camera) input.setAttribute('capture', 'environment');
   web.document.body!.append(input);
   void finish(List<PickedFile> v) { if (!done.isCompleted) done.complete(v); input.remove(); }
   input.addEventListener('cancel', ((web.Event _) => finish([])).toJS);
