@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'admin.dart' show fetchList;
 import 'api.dart';
@@ -27,6 +28,27 @@ class _AssignmentPageState extends State<AssignmentPage> with SingleTickerProvid
   @override
   void dispose() { tabs.dispose(); super.dispose(); }
 
+  Future<void> shareAssignment(BuildContext context, J a) async {
+    final link = Uri.base.resolve('/student/assignments/${a['id']}').toString();
+    final message = 'Assignment: ${a['title']}\nSign in with your student account to view and submit: \n$link';
+    await showDialog<void>(context: context, builder: (c) => AlertDialog(
+      title: const Text('Share assignment'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Students must sign in. Only students in this class can open the assignment.'),
+        const SizedBox(height: 12),
+        SelectableText(link),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
+        TextButton(onPressed: () => openUrl('https://wa.me/?text=${Uri.encodeComponent(message)}'), child: const Text('WhatsApp')),
+        FilledButton.icon(onPressed: () async {
+          try { await Clipboard.setData(ClipboardData(text: link)); if (c.mounted) toast(c, 'Assignment link copied.'); }
+          catch (_) { if (c.mounted) toast(c, 'Select the link to copy it manually.'); }
+        }, icon: const Icon(Icons.copy), label: const Text('Copy link')),
+      ],
+    ));
+  }
+
   Future<void> export(J a, String kind) async {
     final r = await api.post('/teacher/assignments/${a['id']}/export', {'kind': kind});
     openUrl(r['url'], downloadAs: r['name']);
@@ -38,6 +60,7 @@ class _AssignmentPageState extends State<AssignmentPage> with SingleTickerProvid
         builder: (context, a, reload) => PageBody(
           above: BackLink('Assignments', () => context.go('/teacher/assignments')), title: a['title'], subtitle: '${a['className']}, ${a['subjectName']}. Due ${when(a['dueAt'])} (${relative(a['dueAt'])}).',
           actions: [
+            FilledButton.icon(onPressed: () => shareAssignment(context, a), icon: const Icon(Icons.share_outlined), label: const Text('Share assignment')),
             OutlinedButton(onPressed: () => context.go('/teacher/assignments/${a['id']}/edit'), child: const Text('Edit')),
             Act('Download all', a['submitted'] == 0 ? null : () => export(a, 'zip'), primary: false, icon: Icons.download_outlined), Act('Marks sheet', () => export(a, 'csv'), primary: false),
             RowMenu({'Delete assignment': () async { if (await confirm(context, title: 'Delete "${a['title']}"?', text: 'All submissions, marks and feedback for this assignment are deleted too. This cannot be undone.', action: 'Delete assignment', run: () => api.delete('/teacher/assignments/${a['id']}')) && context.mounted) context.go('/teacher/assignments'); }}),
@@ -63,7 +86,7 @@ class _AssignmentPageState extends State<AssignmentPage> with SingleTickerProvid
       Panel(
         padding: EdgeInsets.zero,
         child: shown.isEmpty
-            ? Notice(title: all.isEmpty ? 'No students in this class' : 'Nobody here', text: all.isEmpty ? 'Your administrator adds students to classes.' : 'No student matches this filter.')
+            ? Notice(title: all.isEmpty ? 'No students in this class' : 'Nobody here', text: all.isEmpty ? 'Open Classes to enroll students.' : 'No student matches this filter.')
             : DataList(cols: const [Col('Student', flex: 4), Col('Status', flex: 2), Col('Submitted', flex: 4), Col('Marks', flex: 2), Col('Action', flex: 3)], rows: [
                 for (final r in shown)
                   RowItem(onTap: r['submission'] == null ? null : () => context.go('/teacher/assignments/${a['id']}/student/${r['studentId']}'), [
@@ -183,14 +206,15 @@ class PairsPanel extends StatelessWidget {
   Widget build(BuildContext context) => Load<J>(
         fetch: () async => await api.get('/teacher/assignments/$assignmentId/pairs'),
         builder: (context, d, reload) {
-          final pairs = List<J>.from(d['pairs']), info = d['analysis'] as J?;
+          final pairs = List<J>.from(d['pairs']), info = d['analysis'] as J?, pending = d['pending'] == true;
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 10, children: [
-              Text(info == null ? 'Submissions are compared automatically as they arrive.' : 'Last check ${relative(info['at'])}: ${count(info['compared'], 'submission')} compared${info['unreadable'] > 0 ? ', ${info['unreadable']} could not be read' : ''}.', style: const TextStyle(color: C.muted)),
-              Act('Check again', () async { await api.post('/teacher/assignments/$assignmentId/analyze'); await reload(); if (context.mounted) toast(context, 'Check finished.'); }, primary: false, icon: Icons.refresh),
+              Text(pending ? 'New or changed work is awaiting a completed check.' : info == null ? 'Submissions are compared automatically as they arrive.' : 'Last check ${relative(info['at'])}: ${count(info['compared'], 'submission')} compared${info['unreadable'] > 0 ? ', ${info['unreadable']} could not be read' : ''}.', style: const TextStyle(color: C.muted)),
+              Act('Check again', () async { await api.post('/teacher/assignments/$assignmentId/analyze'); await reload(); if (context.mounted) toast(context, 'Check requested.'); }, primary: false, icon: Icons.refresh),
             ]),
             const SizedBox(height: 14),
-            Panel(padding: EdgeInsets.zero, child: pairs.isEmpty ? Notice(title: 'No similar submissions', text: info == null ? 'The check runs after the first submission.' : 'Nothing passed the threshold for copied text, repeated pictures or matching handwriting.') : _pairTable(context, pairs)),
+            if ((info?['unreadableFiles'] ?? 0) > 0) Banner2('${info!['unreadableFiles']} file(s) had limited or unavailable extraction. Exact file matches can still be detected; review these files manually.'),
+            Panel(padding: EdgeInsets.zero, child: pairs.isEmpty ? Notice(title: pending ? 'Check pending' : (d['submissions'] ?? 0) < 2 ? 'Not enough submissions yet' : 'No similar submissions flagged', text: pending ? 'Select Check again if the automatic check has not finished.' : (d['submissions'] ?? 0) < 2 ? 'Two students must submit before their work can be compared.' : 'No extracted similarity passed the threshold. This is not proof of originality.') : _pairTable(context, pairs)),
             if (pairs.isNotEmpty) const Text(_caution, style: TextStyle(color: C.muted)),
           ]);
         },
@@ -222,6 +246,8 @@ class ComparePage extends StatefulWidget {
 
 class _ComparePageState extends State<ComparePage> {
   TextEditingController? note;
+  @override
+  void dispose() { note?.dispose(); super.dispose(); }
 
   Widget side(J who, J s) {
     final files = List<J>.from(s['files']), text = '${s['text']}'.trimRight();
@@ -261,7 +287,7 @@ class _ComparePageState extends State<ComparePage> {
               Panel(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Wrap(spacing: 36, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    if (p['copied'] != null) _stat('Copied wording', p['copied']), if (p['vocabulary'] != null) _stat('Shared vocabulary', p['vocabulary']), if (p['handwriting'] != null) _stat('Handwriting match', p['handwriting']), _decision(p['status']),
+                    _stat('Overall file/text match', p['duplicate']), if (p['copied'] != null) _stat('Copied wording', p['copied']), if (p['vocabulary'] != null) _stat('Shared vocabulary', p['vocabulary']), if (p['handwriting'] != null) _stat('Handwriting match', p['handwriting']), _decision(p['status']),
                   ]),
                   const SizedBox(height: 14), const Text(_caution, style: TextStyle(color: C.muted)), const SizedBox(height: 14),
                   Field('Note', note!, lines: 2, help: 'Only you can see this.'),

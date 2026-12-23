@@ -22,6 +22,8 @@ export const receive = (req, res, next) => upload(req, res, (err) => {
   if (err?.code?.startsWith('LIMIT')) return next(fail(400, 'You can upload up to 10 files at a time.'));
   if (err) return next(err);
   try { if (typeof req.body?.data === 'string') req.body = JSON.parse(req.body.data); } catch { return next(fail(400, 'Malformed request.')); }
+  if (req.body == null || typeof req.body !== 'object' || Array.isArray(req.body)) return next(fail(400, 'Malformed request.'));
+  if (config.maxUploadMb && (req.files || []).reduce((n,f) => n + f.size, 0) > config.maxUploadMb * 1048576) return next(fail(413, `All files together must be ${config.maxUploadMb} MB or smaller.`));
   for (const f of req.files || []) {
     f.originalname = Buffer.from(f.originalname, 'latin1').toString('utf8').replace(/[\\/\x00-\x1f"]/g, '_').slice(-120);
     if (!f.size) return next(fail(400, `"${f.originalname}" is empty.`));
@@ -31,15 +33,27 @@ export const receive = (req, res, next) => upload(req, res, (err) => {
 });
 
 export async function saveFiles(files, meta) {
-  const out = [];
+  const out = [], uploaded = [];
+  try {
   for (const f of files || []) {
     const id = crypto.randomUUID(), ext = extOf(f.originalname);
     await db.putFile(id, f.buffer, TYPES[ext]);
+    uploaded.push({ id });
     const sha = crypto.createHash('sha256').update(f.buffer).digest('hex');
     await db.insert('files', { id, name: f.originalname, ext, size: f.size, sha, at: new Date().toISOString(), ...meta });
     out.push({ id, name: f.originalname, ext, size: f.size });
   }
   return out;
+  } catch (err) {
+    // Don't leave partially uploaded work behind when one file fails.
+    await cleanupFiles(uploaded);
+    throw err;
+  }
+}
+
+export async function cleanupFiles(list) {
+  const results = await Promise.allSettled((list || []).map(f => deleteFiles([f])));
+  if (results.some(r => r.status === 'rejected')) console.warn('Some obsolete uploaded files could not be cleaned up.');
 }
 
 export async function deleteFiles(list) {

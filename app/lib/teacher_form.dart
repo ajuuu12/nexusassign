@@ -9,7 +9,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 const _groups = {
-  'PDF': ['pdf'], 'Pictures': ['jpg', 'jpeg', 'png', 'webp'], 'Word': ['doc', 'docx'], 'Slides': ['ppt', 'pptx'], 'Spreadsheets': ['xls', 'xlsx', 'csv'], 'Text': ['txt', 'md'],
+  'PDF': ['pdf'], 'Photos (JPG, PNG, WebP)': ['jpg', 'jpeg', 'png', 'webp'], 'Word': ['doc', 'docx'], 'Slides': ['ppt', 'pptx'], 'Spreadsheets': ['xls', 'xlsx', 'csv'], 'Text': ['txt', 'md'],
   'Code': ['c', 'h', 'cpp', 'java', 'py', 'js', 'ts', 'html', 'css', 'sql', 'json', 'xml', 'php', 'dart', 'kt', 'r', 'ipynb'], 'Zip': ['zip'],
 };
 

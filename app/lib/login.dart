@@ -6,7 +6,8 @@ import 'visuals.dart';
 import 'widgets.dart';
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
+  const LoginPage({super.key, this.forAssignment = false});
+  final bool forAssignment;
   @override
   State<LoginPage> createState() => _LoginPageState();
 }
@@ -58,7 +59,7 @@ class _LoginPageState extends State<LoginPage> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Wordmark(size: 21), const SizedBox(height: 32),
                 Semantics(header: true, child: const Text('Sign in', style: TextStyle(fontSize: 28, height: 1.2, fontWeight: FontWeight.w600, letterSpacing: -.4))), const SizedBox(height: 6),
-                const Text('Use the email your college registered for you.', style: TextStyle(color: C.muted)), const SizedBox(height: 26),
+                Text(widget.forAssignment ? 'Sign in with your student account to open the shared assignment.' : 'Use the email your college registered for you.', style: const TextStyle(color: C.muted)), const SizedBox(height: 26),
                 if (session.expired) const Banner2('Your session has ended. Please sign in again.'),
                 Field('Email', email, autofill: const [AutofillHints.username], onSubmit: go),
                 Field('Password', pass, secret: true, autofill: const [AutofillHints.password], onSubmit: go),

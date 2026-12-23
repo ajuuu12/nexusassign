@@ -43,3 +43,23 @@ test('native password and email changes use admin API, not application password 
   assert.equal(await db.verifySession(account,{authId:'auth-1'}),true);
   assert.equal(await db.verifySession(account,{authId:'wrong'}),false);
 });
+
+test('large Supabase rosters use ordered pages instead of silently dropping students', async () => {
+  const db = new SupabaseStore();
+  const dataset = Array.from({length: 1205}, (_,i) => ({id:String(i).padStart(4,'0'), role:'student', classid:'class-a'}));
+  const ranges = [];
+  db.sb = {from(table) {
+    assert.equal(table,'users');
+    const query = {
+      select() { return query; },
+      eq(key,value) { assert.equal(key,'classid'); assert.equal(value,'class-a'); return query; },
+      order(key, options) { assert.equal(key,'id'); assert.equal(options.ascending,true); return query; },
+      async range(start,end) { ranges.push([start,end]); return {data:dataset.slice(start,end+1),error:null}; }
+    };
+    return query;
+  }};
+  const rows = await db.list('users',{classId:'class-a'});
+  assert.equal(rows.length,1205);
+  assert.equal(rows[1204].classId,'class-a');
+  assert.deepEqual(ranges,[[0,999],[1000,1999]]);
+});

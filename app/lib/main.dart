@@ -25,18 +25,31 @@ void main() {
 GoRoute _page(String path, Widget Function(GoRouterState s) build) =>
     GoRoute(path: path, pageBuilder: (_, s) => NoTransitionPage(key: ValueKey(s.uri.path), child: build(s)));
 
+// Only a local student-assignment path may survive sign-in. Never redirect
+// to an arbitrary URL or expose assignment content without the student's auth.
+String? _studentAssignmentTarget(String? path) =>
+    path != null && RegExp(r'^/student/assignments/[a-zA-Z0-9_-]{1,128}$').hasMatch(path) ? path : null;
+
 final _router = GoRouter(
   refreshListenable: session,
   redirect: (_, s) {
     if (!session.ready) return null;
     final at = s.uri.path, role = session.role;
-    if (role.isEmpty) return at == '/login' ? null : '/login';
+    if (role.isEmpty) {
+      if (at == '/login') return null;
+      final next = _studentAssignmentTarget(at);
+      return next == null ? '/login' : Uri(path: '/login', queryParameters: {'next': next}).toString();
+    }
+    if (at == '/login' && role == 'student') {
+      final next = _studentAssignmentTarget(s.uri.queryParameters['next']);
+      if (next != null) return next;
+    }
     return at == '/$role' || at.startsWith('/$role/') ? null : '/$role';
   },
   errorBuilder: (c, _) => Scaffold(body: Center(child: Notice(title: 'Page not found', text: 'This address does not exist.', action: FilledButton(onPressed: () => c.go('/${session.role}'), child: const Text('Go to the start page'))))),
   routes: [
     GoRoute(path: '/', builder: (_, _) => const SizedBox()),
-    _page('/login', (_) => const LoginPage()),
+    _page('/login', (s) => LoginPage(forAssignment: _studentAssignmentTarget(s.uri.queryParameters['next']) != null)),
     ShellRoute(
       pageBuilder: (_, s, child) => NoTransitionPage(child: ListenableBuilder(listenable: session, builder: (_, _) => Shell(path: s.uri.path, child: child))),
       routes: [
@@ -48,6 +61,7 @@ final _router = GoRouter(
         _page('/admin/years', (_) => const YearsPage()),
         _page('/teacher', (_) => const TeacherOverview()),
         _page('/teacher/classes', (_) => const TeacherClasses()),
+        _page('/teacher/students', (_) => const TeacherStudents()),
         _page('/teacher/classes/:id', (s) => TeacherClass(s.pathParameters['id']!)),
         _page('/teacher/assignments', (_) => const TeacherAssignments()),
         _page('/teacher/assignments/new', (s) => AssignmentForm(subjectId: s.uri.queryParameters['subject'])),

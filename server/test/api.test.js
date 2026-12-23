@@ -114,6 +114,32 @@ test('teachers enroll students only in their own active classes', async () => {
   await call('admin','DELETE',`/admin/users/${made.id}`); // synthetic account only
 });
 
+test('teacher creates a class and sees only their own student directory', async () => {
+  const setup = await call('t', 'GET', '/teacher/class-setup');
+  assert.ok(setup.year.id);
+  const body = { name: 'QA new class', level: 2, yearId: 'untrusted', teacherIds: ['other'] };
+  assert.equal((await call('s','POST','/teacher/classes',body)).status,403);
+  assert.equal((await call('t','POST','/teacher/classes',{...body,level:1.5})).status,400);
+  const made = await call('t','POST','/teacher/classes',body);
+  assert.equal(made.status,200); assert.equal(made.yearId,setup.year.id);
+  const me = await call('t','GET','/me');
+  assert.deepEqual(made.teacherIds,[me.user?.id ?? me.id]);
+  assert.equal((await call('t2','GET',`/teacher/classes/${made.id}`)).status,404);
+  assert.equal((await call('t2','POST','/teacher/classes',{...body,name:'qa NEW CLASS'})).status,409);
+  const newStudent = await call('t','POST',`/teacher/classes/${made.id}/students`,{name:'Directory QA',email:'directory@example.test',rollNo:'DIR-001'});
+  assert.equal(newStudent.status,200);
+  const directory = (await call('t','GET','/teacher/students')).list;
+  const group = directory.find(c=>c.id===made.id);
+  assert.equal(group.students[0].email,'directory@example.test');
+  assert.equal(group.students[0].classId,made.id);
+  assert.equal(group.students[0].password,undefined);
+  assert.equal(group.students[0].authId,undefined);
+  assert.ok(!(await call('t2','GET','/teacher/students')).list.some(c=>c.id===made.id));
+  assert.equal((await call('s','GET','/teacher/students')).status,403);
+  await call('admin','DELETE',`/admin/users/${newStudent.id}`);
+  await call('admin','DELETE',`/admin/classes/${made.id}`);
+});
+
 test('demo analysis flags the copied essay and the shared handwriting, and nothing else', async () => {
   const pairs = (await call('t', 'GET', '/teacher/pairs')).list;
   const seen = pairs.map((p) => [[p.a.name, p.b.name].sort().join('+'), p.reasons.join()]).sort();
@@ -125,6 +151,82 @@ test('demo analysis flags the copied essay and the shared handwriting, and nothi
   assert.equal((await call('t', 'PUT', `/teacher/pairs/${text.id}`, { status: 'confirmed', note: 'Spoke to both.' })).status, 200);
   const again = await call('t', 'POST', `/teacher/assignments/${text.assignmentId}/analyze`);
   assert.equal(again.pairs[0].status, 'confirmed'); // decision survives a re-run
+});
+
+// Build two distinct valid PDFs containing the same wording, without using
+// real students' documents or relying on an external PDF generator.
+function samplePdf(text, label) {
+  const contents = `BT /F1 9 Tf 20 760 Td (${text}) Tj ET`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1200 800] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${Buffer.byteLength(contents)} >>\nstream\n${contents}\nendstream`,
+    `<< /Title (${label}) >>`
+  ];
+  let pdf = '%PDF-1.4\n'; const offsets = [0];
+  for (const [i, obj] of objects.entries()) { offsets.push(Buffer.byteLength(pdf)); pdf += `${i+1} 0 obj\n${obj}\nendobj\n`; }
+  const start = Buffer.byteLength(pdf);
+  return pdf + `xref\n0 ${offsets.length}\n0000000000 65535 f \n` + offsets.slice(1).map(x=>`${String(x).padStart(10,'0')} 00000 n \n`).join('') + `trailer\n<< /Size ${offsets.length} /Root 1 0 R /Info 6 0 R >>\nstartxref\n${start}\n%%EOF`;
+}
+
+test('distinct PDFs show matching text, current students and file details; stale review is blocked', async () => {
+  const cls = (await call('t','GET','/teacher/classes')).list[1];
+  const form = { subjectId: cls.subjects[0].id, title:'PDF comparison QA', instructions:'Explain the topic.', dueAt:ahead(48*H), maxMarks:20, graceHours:0, acceptLate:false, penaltyPerDay:0,maxPenaltyPct:0,allowedTypes:['pdf'] };
+  const made = await call('t','POST','/teacher/assignments',form,[]);
+  assert.equal(made.status,200);
+  const words = 'The database index improves search performance by organizing entries into a structure that reduces unnecessary reads and lets a query locate matching rows without scanning every record in the relation when a suitable indexed column is used.';
+  const first = samplePdf(words, 'PDF A'), second = samplePdf(words, 'PDF B');
+  assert.notEqual(first,second);
+  assert.equal((await call('s','POST',`/student/assignments/${made.id}/submit`,{},[['first.pdf',first]])).status,200);
+  assert.equal((await call('s2','POST',`/student/assignments/${made.id}/submit`,{},[['second.pdf',second]])).status,200);
+  await mod.sim.idle();
+  const scan = await call('t','GET',`/teacher/assignments/${made.id}/pairs`);
+  assert.equal(scan.pending,false);
+  assert.equal(scan.submissions,2);
+  assert.equal(scan.pairs.length,1);
+  const pair = scan.pairs[0];
+  assert.ok(pair.reasons.includes('copied_text'));
+  assert.ok(!pair.reasons.includes('identical_file'));
+  const detail = await call('t','GET',`/teacher/pairs/${pair.id}`);
+  assert.ok(detail.a.name && detail.b.name && detail.a.rollNo && detail.b.rollNo);
+  assert.deepEqual([detail.sideA.files[0].name,detail.sideB.files[0].name].sort(),['first.pdf','second.pdf']);
+  assert.ok(detail.sideA.ranges.length && detail.sideB.ranges.length);
+  assert.equal((await call('s','GET',`/teacher/pairs/${pair.id}`)).status,403);
+  const uid = (await call('s','GET','/me')).id;
+  const sub = await mod.store.db.get('submissions',`${made.id}_${uid}`);
+  await mod.store.db.update('submissions',sub.id,{version:sub.version+1});
+  const stale = await call('t','GET',`/teacher/assignments/${made.id}/pairs`);
+  assert.equal(stale.pending,true); assert.deepEqual(stale.pairs,[]);
+  assert.equal((await call('t','PUT',`/teacher/pairs/${pair.id}`,{status:'confirmed'})).status,409);
+  assert.equal((await call('t','GET',`/teacher/pairs/${pair.id}`)).status,409);
+  const checked = await call('t','POST',`/teacher/assignments/${made.id}/analyze`);
+  assert.equal(checked.pending,false); assert.equal(checked.pairs[0].status,'open');
+  await call('t','DELETE',`/teacher/assignments/${made.id}`);
+});
+
+test('failed assignment update preserves original references and cleans staged files', async () => {
+  const cls = (await call('t','GET','/teacher/classes')).list[1];
+  const form = { subjectId: cls.subjects[0].id, title:'Atomic reference QA', instructions:'Explain the topic.', dueAt:ahead(48*H), maxMarks:20, graceHours:0, acceptLate:false, penaltyPerDay:0,maxPenaltyPct:0,allowedTypes:['txt'] };
+  const made = await call('t','POST','/teacher/assignments',form,[['original.txt','original reference']]);
+  const before = await mod.store.db.get('assignments',made.id);
+  const update = mod.store.db.update;
+  mod.store.db.update = async function(table,id,patch) {
+    if (table === 'assignments' && id === made.id) throw Error('synthetic commit failure');
+    return update.call(this,table,id,patch);
+  };
+  try {
+    assert.equal((await call('t','PUT',`/teacher/assignments/${made.id}`,{...form,keepFiles:[]},[['replacement.txt','new reference']])).status,500);
+  } finally { mod.store.db.update = update; }
+  const after = await mod.store.db.get('assignments',made.id);
+  assert.deepEqual(after.files,before.files);
+  assert.equal((await mod.store.db.getFile(before.files[0].id)).toString(),'original reference');
+  assert.equal((await mod.store.db.list('files',{assignmentId:made.id})).length,1);
+  const malformed = new FormData(); malformed.set('data','null');
+  const response = await fetch(base + `/teacher/assignments/${made.id}`, {method:'PUT',headers:{authorization:`Bearer ${tokens.t}`},body:malformed});
+  assert.equal(response.status,400);
+  await call('t','DELETE',`/teacher/assignments/${made.id}`);
 });
 
 test('full assignment life cycle', async () => {

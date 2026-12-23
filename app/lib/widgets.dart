@@ -547,29 +547,31 @@ class FilePickerBox extends StatelessWidget {
     final limit = (session.config['maxFileMb'] ?? 20) as num;
     final totalLimit = session.config['maxUploadMb'] as num?;
     final allowed = types.isEmpty ? List<String>.from(session.config['types'] ?? []) : types;
+    final photos = allowed.where((t) => ['jpg','jpeg','png','webp'].contains(t)).toList();
+    Future<void> add({bool pictures = false, bool camera = false}) async {
+      final got = await pickFiles(types: pictures ? photos : allowed, multiple: !camera, photos: pictures, camera: camera);
+      if (!context.mounted) return;
+      String? problem;
+      final ok = [...files];
+      for (final f in got) {
+        if (!allowed.contains(f.ext)) { problem = '"${f.name}" is not an accepted file type. Use JPG, PNG or WebP for photos.'; }
+        else if (f.bytes.length > limit * 1048576) { problem = '"${f.name}" is larger than $limit MB.'; }
+        else if (f.bytes.isEmpty) { problem = '"${f.name}" is empty.'; }
+        else if (ok.length >= 10) { problem = 'You can add up to 10 files.'; }
+        else if (totalLimit != null && ok.fold<int>(f.bytes.length, (n,x) => n + x.bytes.length) > totalLimit * 1000000) { problem = 'The total upload must be $totalLimit MB or less. Choose fewer or smaller files.'; }
+        else { ok.add(f); }
+      }
+      if (problem != null && context.mounted) toast(context, problem);
+      if (ok.length != files.length) onChanged(ok);
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (totalLimit != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('Up to $totalLimit MB total per upload.', style: const TextStyle(color: C.muted))),
       for (final f in files) FileRow({'name': f.name, 'ext': f.ext, 'size': f.bytes.length}, onRemove: () => onChanged([...files]..remove(f))),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: OutlinedButton.icon(
-          icon: const Icon(Icons.attach_file, size: 18), label: Text(files.isEmpty ? label : 'Add more files'),
-          onPressed: () async {
-            final got = await pickFiles(types: allowed);
-            String? problem;
-            final ok = [...files];
-            for (final f in got) {
-              if (!allowed.contains(f.ext)) { problem = '"${f.name}" is not an accepted file type.'; }
-              else if (f.bytes.length > limit * 1048576) { problem = '"${f.name}" is larger than $limit MB.'; }
-              else if (f.bytes.isEmpty) { problem = '"${f.name}" is empty.'; }
-              else if (ok.length >= 10) { problem = 'You can add up to 10 files.'; }
-              else { ok.add(f); }
-            }
-            if (problem != null && context.mounted) toast(context, problem);
-            if (ok.length != files.length) onChanged(ok);
-          },
-        ),
-      ),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        OutlinedButton.icon(icon: const Icon(Icons.attach_file, size: 18), label: Text(files.isEmpty ? label : 'Add more files'), onPressed: () => add()),
+        if (photos.isNotEmpty) OutlinedButton.icon(icon: const Icon(Icons.photo_library_outlined, size: 18), label: const Text('Add photos'), onPressed: () => add(pictures: true)),
+        if (photos.isNotEmpty && isCompact(context)) OutlinedButton.icon(icon: const Icon(Icons.photo_camera_outlined, size: 18), label: const Text('Take photo'), onPressed: () => add(pictures: true, camera: true)),
+      ]),
     ]);
   }
 }

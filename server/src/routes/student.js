@@ -1,8 +1,9 @@
 import { Router } from 'express';
+import { waitUntil } from '@vercel/functions';
 import { db } from '../store/index.js';
 import { h, fail, str, date } from '../http.js';
 import { byId, studentAssignment } from './access.js';
-import { receive, saveFiles, deleteFiles, extOf } from '../services/files.js';
+import { receive, saveFiles, cleanupFiles, extOf } from '../services/files.js';
 import { lateness, finalMarks, isClosed } from '../services/lateness.js';
 import { notify } from '../services/notify.js';
 import { queueAnalysis } from '../services/similarity.js';
@@ -51,10 +52,25 @@ r.post('/assignments/:id/submit', receive, h(async (req) => {
   busy.add(id);
   try {
     const files = await saveFiles(req.files, { kind: 'submission', assignmentId: a.id, ownerId: req.user.id });
-    await db.insert('submissions', { id, assignmentId: a.id, studentId: req.user.id, files, comment, submittedAt: at, version: (sub?.version || 0) + 1, marks: null, feedback: '', waived: false });
-    if (sub) await deleteFiles(sub.files);
+    try {
+      await db.insert('submissions', { id, assignmentId: a.id, studentId: req.user.id, files, comment, submittedAt: at, version: (sub?.version || 0) + 1, marks: null, feedback: '', waived: false });
+    } catch (err) {
+      // A failed network acknowledgement can follow a successful DB write.
+      // Never delete files until we know they are not referenced.
+      const persisted = await db.get('submissions', id).catch(() => undefined);
+      const referenced = new Set((persisted?.files || []).map(f => f.id));
+      if (persisted === undefined) throw err;
+      if (!files.every(f => referenced.has(f.id))) {
+        await cleanupFiles(files.filter(f => !referenced.has(f.id)));
+        throw err;
+      }
+    }
+    if (sub) await cleanupFiles(sub.files);
   } finally { busy.delete(id); }
-  queueAnalysis(a.id).catch(() => {});
+  const checking = queueAnalysis(a.id).catch(() => {});
+  // Keep hosted requests alive long enough to finish short background checks.
+  // A timed-out check is still reported as pending and can be retried manually.
+  if (process.env.VERCEL === '1') waitUntil(checking);
   return { ok: true, timing: late.timing, submittedAt: at };
 }));
 
