@@ -82,3 +82,19 @@ Future<void> openProtectedUrl(Future<String> Function() resolve) async {
 
 // Recover when a deployment replaces an older lazy-loaded web module.
 void reloadApp() => web.window.location.reload();
+
+@JS('nexusBootConfig')
+external JSPromise<JSString?>? get _bootConfig;
+@JS('nexusBootConfig')
+external set _bootConfig(JSPromise<JSString?>? value);
+
+// Consume the public, same-origin settings once per document. A failed or
+// missing early fetch falls back to the usual API request and retry behavior.
+Future<String?> takeBootConfigText() async {
+  try {
+    final pending = _bootConfig;
+    _bootConfig = null;
+    if (pending == null) return null;
+    return (await pending.toDart)?.toDart;
+  } catch (_) { return null; }
+}

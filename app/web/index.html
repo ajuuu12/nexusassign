@@ -9,6 +9,17 @@
   <title>NexusAssign</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="manifest" href="manifest.json">
+  <script>
+    // This endpoint contains public build settings only. Start it while the
+    // Flutter renderer is downloading, with no cookies or auth token.
+    if (typeof fetch === 'function') {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      window.nexusBootConfig = fetch('/api/config', {
+        credentials: 'omit', cache: 'no-store', signal: controller.signal
+      }).then(r => r.ok ? r.text() : null).catch(() => null).finally(() => clearTimeout(timer));
+    }
+  </script>
   <style>
     html, body { margin: 0; height: 100%; background: #F5F6F5; }
     #boot { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; box-sizing: border-box; font: 600 21px system-ui, sans-serif; color: #365F58; }
