@@ -9,6 +9,7 @@ const scrypt = promisify(crypto.scrypt);
 
 export class LocalStore {
   name = 'local';
+  supportsRegistration = true;
   constructor(dir) {
     this.dir = dir;
     this.file = path.join(dir, 'db.json');
@@ -52,6 +53,14 @@ export class LocalStore {
   async getFile(id) { return fsp.readFile(path.join(this.uploads, id)); }
   async removeFile(id) { await fsp.rm(path.join(this.uploads, id), { force: true }); }
 
+  async createPendingLogin(uid, email, password) { await this.createLogin(uid,email,password); }
+  async approvePendingLogin() {}
+  async commitEnrollmentDecision(id, patch) {
+    const u = this.col('users')[id];
+    if (!u || u.enrollmentStatus !== 'pending' || u.active) return false;
+    Object.assign(u,structuredClone(patch)); await this.save();
+    return true;
+  }
   async createLogin(uid, email, password) { await this.setPassword(uid, password); }
   async setPassword(uid, password) {
     const salt = crypto.randomBytes(16).toString('hex');

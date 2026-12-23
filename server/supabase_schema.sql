@@ -14,7 +14,8 @@ create table if not exists users (
   createdAt text,
   department text,
   rollNo text,
-  classId text
+  classId text,
+  enrollmentstatus text check (enrollmentstatus in ('pending','approved','rejected') and (enrollmentstatus = 'approved' or active is false))
 );
 
 create table if not exists years (
@@ -201,3 +202,7 @@ alter table public.users enable row level security;
 revoke all on table public._logins from public, anon, authenticated;
 notify pgrst, 'reload schema';
 commit;
+
+-- Student self-enrollment (existing installations too).
+alter table public.users add column if not exists enrollmentstatus text check (enrollmentstatus in ('pending','approved','rejected') and (enrollmentstatus = 'approved' or active is false));
+create index if not exists nexusassign_pending_enrollment_idx on public.users (classid) where enrollmentstatus = 'pending';

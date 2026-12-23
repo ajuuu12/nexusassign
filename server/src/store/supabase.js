@@ -7,7 +7,7 @@ import { createClient } from '@supabase/supabase-js';
 // The project's SQL uses unquoted identifiers, folded to lowercase by
 // PostgreSQL. Translate only top-level row keys (JSON feature data is opaque).
 const fields = [
-  'authId', 'sessionV', 'createdAt', 'rollNo', 'classId', 'startsOn', 'endsOn',
+  'authId', 'enrollmentStatus', 'sessionV', 'createdAt', 'rollNo', 'classId', 'startsOn', 'endsOn',
   'teacherIds', 'yearId', 'teacherId', 'dueAt', 'maxMarks', 'graceHours',
   'acceptLate', 'penaltyPerDay', 'maxPenaltyPct', 'allowedTypes', 'subjectId',
   'assignmentId', 'studentId', 'submittedAt', 'gradedAt', 'ownerId',
@@ -22,6 +22,7 @@ export const fromDbRow = doc => doc == null ? null : Object.fromEntries(Object.e
 
 export class SupabaseStore {
   name = 'supabase';
+  supportsRegistration = false;
 
   static async open({ url, serviceKey, publishableKey, bucket }) {
     if (!url || !serviceKey || !bucket) {
@@ -120,6 +121,42 @@ export class SupabaseStore {
       throw err;
     }
   }
+  // Self-enrollment is an unconfirmed native Auth account until a teacher
+  // verifies the student's identity and explicitly approves it. No email is sent.
+  async createPendingLogin(uid, email, password) {
+    const { data, error } = await this.sb.auth.admin.createUser({
+      email, password, email_confirm: false,
+      app_metadata: { nexusassign_profile_id: uid, nexusassign_enrollment: 'pending' },
+    });
+    if (error) throw error;
+    const authId = data.user?.id;
+    if (!authId) throw new Error('Supabase did not create the pending account.');
+    try { await this.update('users', uid, { authId }); }
+    catch (err) {
+      const profile = await this.get('users',uid).catch(() => undefined);
+      if (profile !== undefined && profile?.authId !== authId) await this.sb.auth.admin.deleteUser(authId);
+      if (profile?.authId !== authId) throw err;
+    }
+  }
+  async approvePendingLogin(user) {
+    if (!user.authId) throw new Error('Pending account is not linked.');
+    const { data, error } = await this.sb.auth.admin.getUserById(user.authId);
+    if (error) throw error;
+    const authUser = data.user;
+    if (authUser?.id !== user.authId || authUser.email?.toLowerCase() !== user.email.toLowerCase() ||
+        authUser.app_metadata?.nexusassign_profile_id !== user.id) throw new Error('Pending account identity mismatch.');
+    const { error: updateError } = await this.sb.auth.admin.updateUserById(user.authId, {
+      email_confirm: true, app_metadata: { ...authUser.app_metadata, nexusassign_enrollment: 'approved' },
+    });
+    if (updateError) throw updateError;
+  }
+  async commitEnrollmentDecision(id, patch) {
+    // Compare-and-set prevents simultaneous reviewers from overriding a decision.
+    const { data, error } = await this.sb.from('users').update(toDbRow(patch)).eq('id',id)
+      .eq('enrollmentstatus','pending').eq('active',false).select('id').maybeSingle();
+    if (error) throw error;
+    return !!data;
+  }
   async setPassword(uid, password) {
     const user = await this.get('users', uid);
     if (!user?.authId) throw new Error('Link this user to Supabase Auth first.');
@@ -152,6 +189,9 @@ export class SupabaseStore {
   async verifyNativeSchema() {
     const { error } = await this.sb.from('users').select('authid').limit(1);
     if (error) throw error;
+    // The optional enrollment migration is additive. Existing sites remain usable.
+    const probe = await this.sb.from('users').select('enrollmentstatus').limit(1);
+    this.supportsRegistration = !probe.error;
   }
   async verifySession(user, token) {
     if (!user.authId || token.authId !== user.authId) return false;

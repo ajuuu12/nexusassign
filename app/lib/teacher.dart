@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'admin.dart' show fetchList;
 import 'api.dart';
+import 'enrollment.dart';
 import 'format.dart';
 import 'theme.dart';
 import 'visuals.dart';
@@ -132,7 +133,7 @@ class _TeacherStudentsState extends State<TeacherStudents> {
   @override
   Widget build(BuildContext context) => Load<(List<J>, J)>(
     fetch: () async => (await fetchList('/teacher/students'), (await api.get('/teacher/class-setup')) as J),
-    builder: (context, pair, _) {
+    builder: (context, pair, reload) {
       final (all, setup) = pair;
       final year = setup['year'] as J?;
       final total = all.fold<int>(0, (n, c) => n + (c['students'] as List).length);
@@ -140,6 +141,7 @@ class _TeacherStudentsState extends State<TeacherStudents> {
         FilledButton.icon(onPressed: year == null ? null : () => createTeacherClass(context, year), icon: const Icon(Icons.add), label: const Text('Create class')),
         OutlinedButton.icon(onPressed: () => context.go('/teacher/classes'), icon: const Icon(Icons.person_add_outlined), label: const Text('Add or manage students')),
       ], children: [
+        if (session.config['studentRegistration'] == true) EnrollmentPanel(role: 'teacher', refreshPage: reload),
         Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SearchBox(hint: 'Search name, roll or email', onChanged: (v) => setState(() => query = v.trim().toLowerCase())),
           const SizedBox(height: 12),
