@@ -77,6 +77,20 @@ class Session extends ChangeNotifier {
   String get role => user?['role'] ?? '';
   int get unread => notifications.where((n) => n['read'] != true).length;
 
+  Future<J> _loadConfig() async {
+    final text = await takeBootConfigText();
+    if (text != null) {
+      try {
+        final value = jsonDecode(text);
+        if (value is J && value['driver'] is String && value['maxFileMb'] is num &&
+            value['demo'] is bool && value['types'] is List && value['studentRegistration'] is bool) {
+          return value;
+        }
+      } catch (_) { /* retry the normal endpoint */ }
+    }
+    return await api.get('/config') as J;
+  }
+
   Future<void> start() async {
     startError = null;
     ready = false;
@@ -86,7 +100,7 @@ class Session extends ChangeNotifier {
       // Configuration and the existing session are independent network requests.
       // Do not trust a cached profile or skip server-side session verification.
       await Future.wait<void>([
-        api.get('/config').then<void>((value) { config = value as J; }),
+        _loadConfig().then<void>((value) { config = value; }),
         if (startingToken != null) () async {
           try {
             final profile = await api.get('/me');
