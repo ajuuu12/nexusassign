@@ -24,7 +24,7 @@ class InitialPassword extends StatelessWidget {
       children: [
         Semantics(
           label: 'Password',
-          child: TextField(controller: controller, autocorrect: false, enableSuggestions: false, autofillHints: null),
+          child: KeyboardAwareInput(child: TextField(controller: controller, scrollPadding: const EdgeInsets.all(24), autocorrect: false, enableSuggestions: false, autofillHints: null)),
         ),
         Wrap(
           spacing: 4,

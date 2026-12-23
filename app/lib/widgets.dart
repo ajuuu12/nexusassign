@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'api.dart';
 import 'format.dart';
@@ -300,6 +302,87 @@ class Labelled extends StatelessWidget {
       );
 }
 
+/// Re-reveal the focused input after the keyboard/viewport finishes resizing.
+/// EditableText's caret scroll happens on focus, but a mobile web keyboard can
+/// shrink the viewport afterwards (including during a Dialog inset animation).
+class KeyboardAwareInput extends StatefulWidget {
+  const KeyboardAwareInput({super.key, required this.child});
+  final Widget child;
+  @override
+  State<KeyboardAwareInput> createState() => _KeyboardAwareInputState();
+}
+
+class _KeyboardAwareInputState extends State<KeyboardAwareInput> with WidgetsBindingObserver {
+  Timer? _settle;
+  bool _focused = false;
+  bool _frameQueued = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void _revealAfterLayout() {
+    if (!_focused || !mounted || _frameQueued) return;
+    _frameQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _frameQueued = false;
+      if (!mounted || !_focused) return;
+      // Use the actual view insets: Dialog removes them from its descendants.
+      // Short mobile web viewports may resize without reporting an inset.
+      final size = MediaQuery.sizeOf(context);
+      if (View.of(context).viewInsets.bottom == 0 && (size.width >= 900 || size.height >= 550)) return;
+      final target = context.findRenderObject();
+      if (target is! RenderBox || !target.attached || !target.hasSize) return;
+      final viewport = RenderAbstractViewport.maybeOf(target);
+      final position = Scrollable.maybeOf(context)?.position;
+      if (viewport == null || position == null || !position.hasContentDimensions) return;
+      // Avoid moving an already visible input, or a large multiline editor
+      // the framework is already scrolling to keep its caret visible.
+      final start = viewport.getOffsetToReveal(target, 0).offset;
+      final end = viewport.getOffsetToReveal(target, 1).offset;
+      if (target.size.height > position.viewportDimension ||
+          (start >= position.pixels + 12 && end <= position.pixels - 12)) return;
+      Scrollable.ensureVisible(context, alignment: .12);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _scheduleReveal() {
+    _revealAfterLayout();
+    _settle?.cancel();
+    _settle = Timer(const Duration(milliseconds: 260), _revealAfterLayout);
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (_focused) _scheduleReveal();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _settle?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onFocusChange: (focused) {
+      _focused = focused;
+      if (focused) {
+        _scheduleReveal();
+      } else {
+        _settle?.cancel();
+      }
+    },
+    child: widget.child,
+  );
+}
+
 class Field extends StatelessWidget {
   const Field(this.label, this.controller, {super.key, this.help, this.lines = 1, this.number = false, this.hint, this.secret = false, this.autofocus = false, this.onSubmit, this.onChanged, this.autofill});
   final String label;
@@ -315,12 +398,12 @@ class Field extends StatelessWidget {
         label, help: help,
         Semantics(
           label: label,
-          child: TextField(
-            controller: controller, minLines: secret ? 1 : lines, maxLines: secret ? 1 : (lines == 1 ? 1 : lines + 8), obscureText: secret, autofocus: autofocus, autofillHints: autofill,
+          child: KeyboardAwareInput(child: TextField(
+            controller: controller, scrollPadding: const EdgeInsets.all(24), minLines: secret ? 1 : lines, maxLines: secret ? 1 : (lines == 1 ? 1 : lines + 8), obscureText: secret, autofocus: autofocus, autofillHints: autofill,
             keyboardType: number ? const TextInputType.numberWithOptions(decimal: true) : (lines > 1 ? TextInputType.multiline : TextInputType.text),
             inputFormatters: number ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))] : null,
             decoration: InputDecoration(hintText: hint), onChanged: onChanged, onSubmitted: onSubmit == null ? null : (_) => onSubmit!(),
-          ),
+          )),
         ),
       );
 }
@@ -453,39 +536,48 @@ class _FormDialogState extends State<_FormDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !saving,
-    child: Dialog(
-      insetPadding: const EdgeInsets.all(16),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 500),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Flexible(
-            child: SingleChildScrollView(
-              controller: scroll,
-              padding: const EdgeInsets.fromLTRB(24, 22, 24, 4),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Semantics(header: true, child: Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600))),
-                const SizedBox(height: 16),
-                if (error != null) Semantics(liveRegion: true, child: Banner2(error!, tone: Tone.red)),
-                AbsorbPointer(
-                  absorbing: saving,
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widget.fields(setState)),
-                ),
-              ]),
+  Widget build(BuildContext context) {
+    // On phones, the keyboard can leave only a few hundred pixels. Keep the
+    // entire form scrollable, including its actions, instead of reserving a
+    // large fixed footer that can cover the focused field.
+    final compact = MediaQuery.sizeOf(context).width < 900;
+    final actions = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 4, children: [
+        TextButton(onPressed: saving ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
+        Act(widget.action, go, danger: widget.danger),
+      ]),
+    );
+    return PopScope(
+      canPop: !saving,
+      child: Dialog(
+        insetPadding: EdgeInsets.all(compact ? 8 : 16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 500),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Flexible(
+              child: SingleChildScrollView(
+                controller: scroll,
+                padding: EdgeInsets.fromLTRB(compact ? 16 : 24, 22, compact ? 16 : 24, 4),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Semantics(header: true, child: Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600))),
+                  const SizedBox(height: 16),
+                  if (error != null) Semantics(liveRegion: true, child: Banner2(error!, tone: Tone.red)),
+                  AbsorbPointer(
+                    absorbing: saving,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: widget.fields(setState)),
+                  ),
+                  if (compact) actions,
+                ]),
+              ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 4, children: [
-              TextButton(onPressed: saving ? null : () => Navigator.pop(context, false), child: const Text('Cancel')),
-              Act(widget.action, go, danger: widget.danger),
-            ]),
-          ),
-        ]),
+            if (!compact) actions,
+          ]),
+        ),
       ),
-    ),
-  );
+    );
+  }
+
 }
 
 Future<bool> confirm(BuildContext c, {required String title, required String text, required String action, required Future<void> Function() run}) =>
@@ -498,7 +590,7 @@ class SearchBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
         width: isCompact(context) ? double.infinity : 280,
-        child: Semantics(label: hint, child: TextField(onChanged: onChanged, decoration: InputDecoration(hintText: hint, prefixIcon: const Icon(Icons.search, size: 19, color: C.muted)))),
+        child: Semantics(label: hint, child: KeyboardAwareInput(child: TextField(scrollPadding: const EdgeInsets.all(24), onChanged: onChanged, decoration: InputDecoration(hintText: hint, prefixIcon: const Icon(Icons.search, size: 19, color: C.muted))))),
       );
 }
 
