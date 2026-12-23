@@ -159,11 +159,15 @@ test('student self-registration stays inactive until authorized teacher or admin
   assert.equal(student.role,'student');assert.equal(student.active,false);assert.equal(student.enrollmentStatus,'pending');
   const collision = await call(null,'POST','/auth/student-signup',{...data,email:'other-qa@example.test',rollNo:'self-qa'});
   assert.equal(collision.status,409);
-  assert.match(collision.error,/class and roll number/);
+  assert.match(collision.error,/roll number already exists in the selected class/i);
+  assert.ok(!collision.error.includes(data.email));
   const otherClass = options.find(c=>c.id!==cls.id);
   const other = {...data,email:'second-class-qa@example.test',classId:otherClass.id,rollNo:'self-qa'};
   // Same roll number is valid in another class; email is still globally unique.
-  assert.equal((await call(null,'POST','/auth/student-signup',{...other,email:data.email})).status,409);
+  const emailCollision = await call(null,'POST','/auth/student-signup',{...other,email:data.email});
+  assert.equal(emailCollision.status,409);
+  assert.match(emailCollision.error,/email cannot be used/i);
+  assert.ok(!emailCollision.error.includes(data.email));
   assert.equal((await call(null,'POST','/auth/student-signup',other)).status,200);
   const otherPending=(await call('admin','GET','/admin/enrollments')).list.find(u=>u.email===other.email);
   assert.equal(otherPending.classId,otherClass.id);
@@ -207,10 +211,16 @@ test('registration safely handles database and native Auth duplicate conflicts',
   const origInsert=db.insert, origCreatePendingLogin=db.createPendingLogin;
   try {
     db.insert=async()=>{throw Object.assign(new Error('sensitive DB detail'),{code:'23505'});};
-    await assert.rejects(()=>registerStudent(data),e=>e.status===409 && !e.message.includes('sensitive'));
+    await assert.rejects(()=>registerStudent(data),e=>e.status===409 && /email cannot be used/i.test(e.message) && !e.message.includes('sensitive'));
     db.insert=origInsert;
     db.createPendingLogin=async()=>{throw Object.assign(new Error('sensitive Auth detail'),{code:'email_exists'});};
-    await assert.rejects(()=>registerStudent(data),e=>e.status===409 && !e.message.includes('sensitive'));
+    await assert.rejects(()=>registerStudent(data),e=>e.status===409 && /email cannot be used/i.test(e.message) && !e.message.includes('sensitive'));
+    assert.equal((await db.list('users',{email:data.email})).length,0);
+    db.createPendingLogin=async()=>{throw Object.assign(new Error('sensitive password detail'),{code:'weak_password'});};
+    await assert.rejects(()=>registerStudent(data),e=>e.status===400 && /stronger NexusAssign password/.test(e.message) && !e.message.includes('sensitive'));
+    assert.equal((await db.list('users',{email:data.email})).length,0);
+    db.createPendingLogin=async()=>{throw Object.assign(new Error('sensitive email detail'),{code:'email_address_invalid'});};
+    await assert.rejects(()=>registerStudent(data),e=>e.status===400 && /valid email address/.test(e.message) && !e.message.includes('sensitive'));
     assert.equal((await db.list('users',{email:data.email})).length,0);
   } finally {
     db.insert=origInsert;
