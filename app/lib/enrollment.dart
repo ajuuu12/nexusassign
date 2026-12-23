@@ -43,6 +43,7 @@ class EnrollmentPanel extends StatelessWidget {
   final Future<void> Function() refreshPage;
   @override
   Widget build(BuildContext context) => Load<List<J>>(
+    skeleton: SkeletonKind.inline,
     fetch: () async => List<J>.from(await api.get('/$role/enrollments')),
     builder: (context, rows, reload) {
       Future<void> decide(J u, bool approve) async {

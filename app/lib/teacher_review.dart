@@ -56,6 +56,7 @@ class _AssignmentPageState extends State<AssignmentPage> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) => Load<J>(
+        skeleton: SkeletonKind.detail,
         fetch: () async => await api.get('/teacher/assignments/${widget.id}'),
         builder: (context, a, reload) => PageBody(
           above: BackLink('Assignments', () => context.go('/teacher/assignments')), title: a['title'], subtitle: '${a['className']}, ${a['subjectName']}. Due ${when(a['dueAt'])} (${relative(a['dueAt'])}).',
@@ -129,6 +130,7 @@ class _GradePageState extends State<GradePage> {
 
   @override
   Widget build(BuildContext context) => Load<J>(
+        skeleton: SkeletonKind.detail,
         fetch: () async => await api.get('/teacher/assignments/${widget.id}'),
         builder: (context, a, reload) {
           final done = List<J>.from(a['roster']).where((r) => r['submission'] != null).toList(), i = done.indexWhere((r) => r['studentId'] == widget.student);
@@ -204,6 +206,7 @@ class PairsPanel extends StatelessWidget {
   final String assignmentId;
   @override
   Widget build(BuildContext context) => Load<J>(
+        skeleton: SkeletonKind.inline,
         fetch: () async => await api.get('/teacher/assignments/$assignmentId/pairs'),
         builder: (context, d, reload) {
           final pairs = List<J>.from(d['pairs']), info = d['analysis'] as J?, pending = d['pending'] == true;
@@ -275,6 +278,7 @@ class _ComparePageState extends State<ComparePage> {
 
   @override
   Widget build(BuildContext context) => Load<J>(
+        skeleton: SkeletonKind.detail,
         fetch: () async => await api.get('/teacher/pairs/${widget.id}'),
         builder: (context, p, reload) {
           note ??= TextEditingController(text: p['note']);

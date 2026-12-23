@@ -18,6 +18,7 @@ class AssignmentForm extends StatelessWidget {
   final String? id, subjectId;
   @override
   Widget build(BuildContext context) => Load<(List<J>, J?)>(
+        skeleton: SkeletonKind.form,
         fetch: () async => (await fetchList('/teacher/classes'), id == null ? null : await api.get('/teacher/assignments/$id') as J),
         builder: (_, d, _) => _Form(classes: d.$1, old: d.$2, subjectId: subjectId),
       );

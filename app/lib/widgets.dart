@@ -4,13 +4,16 @@ import 'api.dart';
 import 'format.dart';
 import 'platform.dart';
 import 'theme.dart';
+import 'skeleton.dart';
+export 'skeleton.dart';
 
 bool isCompact(BuildContext c) => MediaQuery.sizeOf(c).width < 900;
 
 /// Loads data, with loading, error + retry, and reload that keeps the old content visible.
 class Load<T> extends StatefulWidget {
-  const Load({super.key, required this.fetch, required this.builder});
+  const Load({super.key, required this.fetch, required this.builder, this.skeleton = SkeletonKind.list});
   final Future<T> Function() fetch;
+  final SkeletonKind skeleton;
   final Widget Function(BuildContext, T data, Future<void> Function() reload) builder;
   @override
   State<Load<T>> createState() => _LoadState<T>();
@@ -41,7 +44,7 @@ class _LoadState<T> extends State<Load<T>> {
     if (error != null) {
       return Center(child: Notice(title: 'This page did not load', text: errorText(error!), action: OutlinedButton(onPressed: () { setState(() => error = null); reload(); }, child: const Text('Try again'))));
     }
-    return const Center(child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, semanticsLabel: 'Loading')));
+    return PageSkeleton(kind: widget.skeleton);
   }
 }
 
@@ -522,9 +525,9 @@ class _PictureState extends State<Picture> {
                     Positioned.fill(child: InteractiveViewer(maxScale: 6, child: Image.network(s.data!, semanticLabel: widget.file['name']))),
                     Positioned(top: 12, right: 12, child: FilledButton.icon(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close, size: 18), label: const Text('Close'))),
                   ]))),
-                  child: Image.network(s.data!, fit: BoxFit.fitWidth, width: double.infinity, semanticLabel: 'Enlarge ${widget.file['name']}', errorBuilder: (_, _, _) => const _NoPreview()),
+                  child: Image.network(s.data!, fit: BoxFit.fitWidth, width: double.infinity, semanticLabel: 'Enlarge ${widget.file['name']}', loadingBuilder: (_, child, progress) => progress == null ? child : const SkeletonPulse(label: 'Loading image', child: SkeletonBlock(height: 240, width: double.infinity)), errorBuilder: (_, _, _) => const _NoPreview()),
                 )
-              : s.hasError ? const _NoPreview() : const SizedBox(height: 240, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
+              : s.hasError ? const _NoPreview() : const SkeletonPulse(label: 'Loading image', child: SkeletonBlock(height: 240, width: double.infinity)),
         ),
       );
 }

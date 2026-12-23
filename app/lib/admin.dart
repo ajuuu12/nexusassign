@@ -17,6 +17,7 @@ class AdminOverview extends StatelessWidget {
   const AdminOverview({super.key});
   @override
   Widget build(BuildContext context) => Load<J>(
+        skeleton: SkeletonKind.dashboard,
         fetch: () async => await api.get('/admin/overview'),
         builder: (context, d, _) {
           final n = d['counts'] as J, a = d['attention'] as J;

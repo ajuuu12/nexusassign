@@ -13,6 +13,7 @@ class TeacherOverview extends StatelessWidget {
   const TeacherOverview({super.key});
   @override
   Widget build(BuildContext context) => Load<J>(
+        skeleton: SkeletonKind.dashboard,
         fetch: () async => await api.get('/teacher/overview'),
         builder: (context, d, _) {
           final up = List<J>.from(d['upcoming']), grading = List<J>.from(d['grading']);
@@ -234,6 +235,7 @@ class _TeacherClassState extends State<TeacherClass> {
 
   @override
   Widget build(BuildContext context) => Load<J>(
+        skeleton: SkeletonKind.detail,
         fetch: () async => await api.get('/teacher/classes/$id'),
         builder: (context, c, reload) {
           final subjects = List<J>.from(c['subjects']), students = List<J>.from(c['students']), work = List<J>.from(c['assignments']);
